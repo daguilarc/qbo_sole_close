@@ -2,6 +2,8 @@
 
 *How a 600-line QuickBooks script gets a Lean 4 model, fifteen theorems, and a Nagini proof of its Python rule — and why each piece is there.*
 
+For how to run it, how to undo it, and what its errors mean, read the [README](index.html).
+
 ---
 
 ## The short version: what this does for an accountant
@@ -9,14 +11,23 @@
 Through the year, a sole proprietor pays themselves by moving profits out of
 the business — cash to personal accounts QuickBooks never sees. Those
 withdrawals pile up in the **Owner's Draw account**, which sits at a negative
-balance showing how much was taken. At year end the books get tidied: the
-withdrawn amount is cleared out of Owner's Draw, coming from Retained
-Earnings first and Paid-In Capital if that runs short — leaving the draw
-account at zero and the equity accounts showing where the
-money went. This tool does it in one command: it reads
-the year-end Balance Sheet, writes the one journal entry needed, dates it
-the first day of the new fiscal year (January 1 for a calendar year), numbers it `CLOSE-<year>`, and if you run it again, it does
-nothing.
+balance showing how much was taken. At year end the books get tidied. This tool
+reads the year-end Balance Sheet and reaches one of five outcomes:
+
+- It clears the withdrawn amount out of Owner's Draw, taking it from Retained
+  Earnings first and from Paid-In Capital if Retained Earnings runs short.
+- It reclassifies a credit (positive) Owner's Draw balance to Paid-In Capital.
+- It posts nothing.
+- It stops with an error when the draws exceed all the capital available.
+
+When it posts, it writes one journal entry, dated the first day of the new
+fiscal year (January 1 for a calendar year) and numbered `CLOSE-<year>`. If you
+run it again for the same year, it does nothing.
+
+The owner of this repository decides that capital may fund draws, and that is
+this tool's rule. The owner also ruled that a credit balance is owner
+contributions (`positiveDrawIsContribution`, 2026-11-15). The Lean file does not
+yet name the capital rule as a ruled judgment.
 
 The formal verification layer is what makes that one command trustworthy:
 the rule that decides the entry is checked by formally verified mathematical
@@ -27,6 +38,11 @@ accounts; ordinary testing covers the plumbing — fetching the balances
 from QuickBooks and posting the finished entry back.
 
 The rest of this essay explains how those guarantees are made.
+
+> **What the proofs are, in accountant terms**
+>
+> - **Lean** and **Nagini** are programs that check a rule against every possible set of balances, not just the cases a person tries. Lean checks the model of the rule. Nagini checks the Python rule itself.
+> - **Pacioli** is a library of accounting definitions written for Lean.
 
 ## How the close works, end to end, and what the proofs add
 
@@ -88,8 +104,9 @@ $$
 Double-entry bookkeeping is what you get when you take that identity
 seriously, and its algebra is surprisingly clean (D. Ellerman, *On
 Double-Entry Bookkeeping: The Mathematical Treatment*, 2014, the paper this
-project's model cites). Each account is a **T-account**: a pair of unsigned
-numbers,
+project's model cites). Each account is a **T-account**. In plain terms, it is two totals kept apart:
+its debits and its credits, each a positive number. Its balance is debits minus
+credits. In symbols, a T-account is a pair of unsigned numbers,
 
 $$
 T = [\,\text{debits} \mathbin{/\!/} \text{credits}\,] = [d \mathbin{/\!/} c],
@@ -139,7 +156,7 @@ it.
 script: it closes a sole proprietor's **Owner's Draw** account in QuickBooks
 Online. During the year the owner withdraws cash; those withdrawals accumulate
 in a contra-equity account. At year end, the withdrawals are re-assigned to
-the equity pools that funded them.
+the equity pools that funded them. Taking from Paid-In Capital only after Retained Earnings is used up is this tool's rule, set by the owner of this repository.
 
 The rule looks simple. Read three balances from the year-end Balance Sheet —
 Retained Earnings (including the year's net income, which QuickBooks rolls
@@ -173,7 +190,7 @@ net income rolled in), Owner's Draw **−\$30,000** (the owner withdrew),
 Paid-In Capital \$10,000. The draw exceeds retained earnings, so RE is
 exhausted first and capital covers the rest:
 
-**Case: draw > retained earnings** — `CLOSE-2026`, dated January 1:
+**Case: draw > retained earnings** — `CLOSE-2026`, dated January 1, 2027:
 
 | Account | Debit | Credit |
 | --- | ---: | ---: |
@@ -208,7 +225,7 @@ Every one of these is a Pacioli `Transaction` in the model — and §4 shows
 that constructing such a transaction *requires* the machine to check the
 balance column before the entry can exist.
 
-A rule with four branches over three signed integers, each branch with a
+A rule with five cases over three signed integers, each case with a
 boundary someone will eventually hit exactly. This essay is about how such a
 rule gets *verified* rather than merely tested.
 
@@ -282,7 +299,7 @@ def closingTxn (fromRE fromCap : ℕ) : Transaction Acct Unit ℕ Unit :=
 ```
 
 That anonymous proof after `by` is the machine checking $\sum_i (d_i - c_i) =
-0$ for every currency — once, universally. **An unbalanced closing entry is
+0$ for every currency — once, universally. A currency here is a separate unit of money, such as US dollars or euros. Pacioli checks that debits equal credits within each currency separately. This tool uses one currency, so its entries need one check. **An unbalanced closing entry is
 not a bug you can write; it is a value you cannot construct.** This is the
 design principle Pacioli calls "make illegal states unrepresentable first,
 prove second," and it is where most of the safety comes from.
@@ -360,7 +377,7 @@ The Python rule is not generated from the Lean model, so the link is made of thr
    Nagini does not check those steps, so the unit tests do.
 
 Part 2 has one step no tool checks: each `Assert` has to say what its clause of `Spec` says.
-The design note in `openspec/changes/nagini-verification/design.md` maps each line to one clause.
+The design note in [`openspec/changes/nagini-verification/design.md`](https://github.com/daguilarc/qbo_sole_close/blob/main/openspec/changes/nagini-verification/design.md) maps each line to one clause.
 
 The setup page works the same way on a smaller scale. `formal/SelectionCases.lean` prints the
 model's verdict for each of the 2,400 combinations of account-selection inputs, and the Python
@@ -487,11 +504,11 @@ proved.
 
 ---
 
-*Artifacts: `qbo_sole_close.py` (runtime) · `formal/QboSoleClose.lean` (model
-+ theorems) · `closing_rule.py` (closing rule, checked by Nagini) ·
-`formal/SelectionCases.lean`, `formal/selection_cases.jsonl` (setup grid) ·
-`test_qbo_sole_close.py` (correspondence + integration) ·
-`.github/workflows/ci.yml` (proof checking). Theory: D. Ellerman (2014),
+*Artifacts: [`qbo_sole_close.py`](https://github.com/daguilarc/qbo_sole_close/blob/main/qbo_sole_close.py) (runtime) · [`formal/QboSoleClose.lean`](https://github.com/daguilarc/qbo_sole_close/blob/main/formal/QboSoleClose.lean) (model
++ theorems) · [`closing_rule.py`](https://github.com/daguilarc/qbo_sole_close/blob/main/closing_rule.py) (closing rule, checked by Nagini) ·
+[`formal/SelectionCases.lean`](https://github.com/daguilarc/qbo_sole_close/blob/main/formal/SelectionCases.lean), [`formal/selection_cases.jsonl`](https://github.com/daguilarc/qbo_sole_close/blob/main/formal/selection_cases.jsonl) (setup grid) ·
+[`test_qbo_sole_close.py`](https://github.com/daguilarc/qbo_sole_close/blob/main/test_qbo_sole_close.py) (correspondence + integration) ·
+[`.github/workflows/ci.yml`](https://github.com/daguilarc/qbo_sole_close/blob/main/.github/workflows/ci.yml) (proof checking). Theory: D. Ellerman (2014),
 *On Double-Entry Bookkeeping: The Mathematical Treatment* ·
 [Pacioli](https://github.com/agpalindrome/pacioli), a verified core of
 accounting mechanics in Lean 4 (Apache-2.0).*

@@ -12,23 +12,48 @@ It reads the Balance Sheet on the last day of the fiscal year that just ended. "
 earnings" below includes that year's net income, which QuickBooks rolls into Retained
 Earnings on the first day of the new year.
 
+Paid-In Capital is the equity account that holds the owner's investment. Your chart of
+accounts may use another name for it.
+
+In this section, **draw** means the amount the owner withdrew. The Balance Sheet shows that
+amount as a negative Owner's Draw balance.
+
+Read the table from top to bottom. The first row that matches decides the entry.
+
 | Situation | Journal entry |
 | --- | --- |
 | Owner's Draw has a credit (positive) balance | **Dr** Owner's Draw, **Cr** Paid-In Capital, both for that balance, whatever retained earnings is |
-| Owner's Draw has a debit balance (the owner withdrew cash) and retained earnings is zero or negative | nothing |
-| No owner's draws (draw balance is zero) | nothing |
+| Owner's Draw has a debit balance (the owner withdrew cash) and retained earnings is zero or negative | nothing. Owner's Draw keeps its balance, and that balance carries into the next year. If the draw is larger than Paid-In Capital, there is still no error. |
+| No owner's draws (draw balance is zero) | nothing. Owner's Draw keeps its balance. |
 | Draw ≤ retained earnings | **Dr** Retained Earnings, **Cr** Owner's Draw, both for the draw amount. Whatever retained earnings is left stays there. |
-| Draw > retained earnings | **Dr** Retained Earnings (all of it), **Dr** Paid-In Capital (the rest), **Cr** Owner's Draw (the full draw) |
 | Draw > retained earnings + Paid-In Capital | Error: *"The Owner's Draw account exceeds available capital… Please check account settings and previous year-end closings."* Nothing is posted. |
+| Draw > retained earnings, and the part above retained earnings is no more than Paid-In Capital | **Dr** Retained Earnings (all of it), **Dr** Paid-In Capital (the rest), **Cr** Owner's Draw (the full draw) |
+
+A **credit (positive) Owner's Draw balance** means money was put into the business and recorded
+in Owner's Draw. The close moves that balance to Paid-In Capital. Step 3 of Part 1 shows the
+setup page's box that asks you to confirm this account choice.
+
+Taking the shortfall from Paid-In Capital only after retained earnings is used up is this
+tool's rule, set by the owner of this repo.
 
 The entry is dated the **first day of the new fiscal year** and gets the journal number
-`CLOSE-<year>` (for example `CLOSE-2026`). If you run it again for the same year, it sees
+`CLOSE-<year>`. For a fiscal year that ends December 31, 2025, the entry is dated January 1,
+2026 and numbered `CLOSE-2025`. If you run it again for the same year, it sees
 that entry and stops, so it never posts twice.
 
 Balance amounts are whole cents. An amount with sub-cent precision (more than two
 decimal places) raises an error instead of being rounded — the closing rule and its
 proofs are defined over whole cents, so such an amount means bad data, not a rounding
 decision.
+
+## What this changes in your books
+
+- **One journal entry, or none.** Each year it posts at most one entry, numbered
+  `CLOSE-<year>`. It changes nothing else in your books.
+- **No confirmation step.** `close` posts without asking, and a scheduled run does too.
+  Run `dry-run` first, or use the setup page's **Preview**, to see the entry before you post.
+- **To undo it,** delete the `CLOSE-<year>` journal entry in QuickBooks. If you run `close`
+  again after that, it posts a new one.
 
 ## How it works, and what the proofs add
 
@@ -62,6 +87,8 @@ flowchart TD
 ```
 
 ### What the proofs add
+
+A program checks the rule on every possible set of balances, not just the cases a person tries.
 
 The library the model is built on, Pacioli, guarantees two things for any entry built with
 it. Every entry balances: debits equal credits. And an entry that touches no asset account
@@ -118,22 +145,27 @@ python3 qbo_sole_close.py dump-report  print the raw Balance Sheet data
 
 ## Where you run it
 
-Everything runs in the **Terminal** app on your Mac. Nothing needs installing: macOS
+This is a script you run from the **Terminal** app on a Mac. It is not an installed app. Nothing needs installing: macOS
 already has Python 3, and the script uses only Python's built-in libraries.
 
 1. Open **Terminal**: press ⌘-Space, type `Terminal`, and press Return.
-2. Go to this folder. Type the line below and press Return:
+2. Get the folder. In your browser, open <https://github.com/daguilarc/qbo_sole_close>,
+   click the green **Code** button, and choose **Download ZIP**. Unzip the file, then move
+   the unzipped folder to your Desktop and rename it `qbo-closing-entry`. (If you use git,
+   type `cd ~/Desktop` and press Return, then run
+   `git clone https://github.com/daguilarc/qbo_sole_close.git qbo-closing-entry` instead.)
+3. Go to this folder. Type the line below and press Return:
    ```
    cd ~/Desktop/qbo-closing-entry
    ```
-3. Check that Python is there:
+4. Check that Python is there:
    ```
    python3 --version
    ```
    It should print `Python 3.x.x`.
 
 Every command below is typed in that Terminal window, from this folder. If you close
-Terminal, repeat step 2 first.
+Terminal, repeat step 3 first.
 
 ---
 
@@ -160,9 +192,11 @@ on your own Mac. Intuit only allows addresses you've registered.
 1. In Terminal, run:
    ```
    cp config.example.json config.json
+   chmod 600 config.json
    open -e config.json
    ```
-   This makes your own copy and opens it in TextEdit.
+   This makes your own copy, sets the file so only your Mac user account can read it,
+   and opens it in TextEdit.
 2. Paste your **Development** `client_id` and `client_secret` (from the app's
    *Keys & credentials* page) between the quotation marks. Leave `environment` as
    `"sandbox"`.
@@ -272,7 +306,13 @@ yet; ask for it once the sandbox test looks right.
 
 ---
 
-## Part 3: going live (production)
+## Part 3: going live (production, advanced)
+
+This part has not been run on a real company yet.
+
+- **Client ID and client secret:** the app's password-like keys from Intuit.
+- **Redirect URI:** the address Intuit sends you back to after you sign in.
+- **Tunnel:** a service, such as ngrok, that gives your Mac a temporary public web address.
 
 1. In the developer portal, complete your app's **production** settings and the **app
    assessment** questionnaire to get production keys.
@@ -307,7 +347,7 @@ yet; ask for it once the sandbox test looks right.
 | `test_qbo_sole_close.py` | tests |
 | `.github/workflows/ci.yml` | checks the proofs and runs the tests on GitHub |
 
-## Tests and the formal model
+## For developers: tests and the formal model
 
 `formal/QboSoleClose.lean` is a Lean 4 model of the closing rule, built on
 [Pacioli](https://github.com/agpalindrome/pacioli), a verified core of double-entry

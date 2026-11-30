@@ -14,11 +14,14 @@ By running qbo_sole_close ("the software") you agree to these terms.
 2. **Your own Intuit account.** You use your own Intuit developer app, client
    ID and client secret. Never use someone else's. Your use of QuickBooks
    Online stays subject to Intuit's terms.
-3. **You review every entry.** The software shows each journal entry before it
-   posts it (`dry-run` and the setup page's Preview). You are responsible for
+3. **You review every entry.** Before you run `close`, run `dry-run` or use the
+   setup page's Preview to see the entry. `close` posts without asking, and a
+   scheduled run does too. You are responsible for
    checking that entry and for the accounting decisions behind it, including
-   the account choices and the judgments the README describes. The software is
-   not tax, legal or accounting advice.
+   the account choices and these judgments: a credit balance in Owner's Draw is
+   treated as owner contributions, and Paid-In Capital covers draws only after
+   retained earnings is used up. The software is not tax, legal or accounting
+   advice. To reverse a posted entry, delete it in QuickBooks.
 4. **No warranty.** The software is provided "as is", without warranty of any
    kind, express or implied, including fitness for a particular purpose. The
    proofs and tests described in the README cover the closing rule as written.
