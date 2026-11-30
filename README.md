@@ -161,28 +161,28 @@ qbo_sole_close is free, open-source software under the MIT License. Each company
 To install it:
 
 1. Download `QBO-Sole-Close-mac.zip` from the [latest release](https://github.com/daguilarc/qbo_sole_close/releases/latest). Open the zip and drag **QBO Sole Close** into your Applications folder. It runs on Apple-silicon and Intel Macs.
-2. Open it for the first time. The app is not signed by Apple, so macOS blocks it. Double-click it once. Then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to QBO Sole Close. After that it opens normally.
+2. Open it for the first time. The app is not signed by Apple, so macOS blocks it. Double-click it once. Then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to QBO Sole Close. After that it opens normally. Apple charges for signing, so the app stays unsigned; the release notes list the zip's SHA-256 fingerprint (an optional check), and the source code is public on GitHub.
 
 Before the app can connect, create your own Intuit app:
 
 1. Go to <https://developer.intuit.com> and create a free developer account.
 2. Create an app with the QuickBooks Online Accounting scope.
-3. In the app's **Development** settings, add the redirect URI `http://localhost:8080/callback`.
-4. On the **Keys & credentials** page, copy the client ID and the client secret.
+3. On developer.intuit.com, go to **My Hub** → **App dashboard** → open your app → **Development settings** → **Redirect URIs**, and add the redirect URI `http://localhost:8080/callback`. It is the address Intuit sends you back to after you sign in, so type it exactly as shown.
+4. On the **Keys & credentials** page, copy the client ID and the client secret. The client ID and client secret are the two codes that let this app use your QuickBooks, so treat the secret like a password.
 
 The app opens the setup page in your browser. If no keys are saved, the first screen asks for them. Then:
 
 1. Paste the client ID and the client secret, keep **sandbox** selected, and click **Save keys**.
 2. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
-3. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and **Save**.
-4. Under **Close the year**, check the entry. To post it, tick the box and click **Post close**. To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
-5. Click **Done** to quit. The app also quits after 30 minutes without use. Open it again to bring the page back.
+3. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus, not **Save keys**). The rule that decides the entry is in [What it posts](#what-it-posts). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
+4. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
+5. Click **Done** to quit. The app also quits after 30 minutes without use. Saved keys and accounts stay; only choices you have not saved are lost. Open it again to bring the page back.
 
-Intuit ends a connection that goes unused for about 100 days. Open the app now and then, or click **Reconnect** when it asks.
+Intuit ends a connection that goes unused for about 100 days. Open the app now and then, or click **Reconnect** when it asks. Posted entries are not affected, and Reconnect means signing in again.
 
-Sandbox keys work right away. A real company needs production keys for your own app. Intuit releases those after you complete its free app assessment questionnaire. Production also needs a public HTTPS redirect address, which Part 3 covers. To change keys later, click **Change app keys** on the setup page.
+Sandbox keys work right away, but they reach only Intuit's test company, never your real books. A real company needs production keys for your own app. Intuit releases those after you complete its free app assessment questionnaire. Production also needs a public HTTPS redirect address, which Part 3 covers. To change keys later, click **Change app keys** on the setup page.
 
-The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. The rest of this README covers running the script from source in Terminal, which works the same way.
+The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. That folder holds your keys, your QuickBooks connection and the error log, and only you can open it. The rest of this README covers running the script from source in Terminal, which works the same way.
 
 ## Where you run it (from source)
 
