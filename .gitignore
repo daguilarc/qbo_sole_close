@@ -8,3 +8,7 @@ PLAN-close-engine.md
 sandbox/
 production/
 qbo_sole_close.log
+.venv-build/
+build/
+dist/
+*.spec

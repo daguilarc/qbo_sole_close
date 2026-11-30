@@ -8,15 +8,17 @@ title: End-user license agreement
 
 By running qbo_sole_close ("the software") you agree to these terms.
 
-1. **Permission.** You may run the software to close the Owner's Draw account
-   of a QuickBooks Online company you own or are authorized to manage. You may
-   read and change its source code for your own use.
+1. **License.** The software is open source under the MIT License (see
+   [LICENSE](https://github.com/daguilarc/qbo_sole_close/blob/main/LICENSE)), which lets
+   anyone use, copy, change and share it. Run it only on a QuickBooks Online company
+   you own or are authorized to manage.
 2. **Your own Intuit account.** You use your own Intuit developer app, client
    ID and client secret. Never use someone else's. Your use of QuickBooks
    Online stays subject to Intuit's terms.
 3. **You review every entry.** Before you run `close`, run `dry-run` or use the
    setup page's Preview to see the entry. `close` posts without asking, and a
-   scheduled run does too. You are responsible for
+   scheduled run does too. The setup page's **Post close** button posts after you
+   tick the box confirming you checked the entry. You are responsible for
    checking that entry and for the accounting decisions behind it, including
    the account choices and these judgments: a credit balance in Owner's Draw is
    treated as owner contributions, and Paid-In Capital covers draws only after

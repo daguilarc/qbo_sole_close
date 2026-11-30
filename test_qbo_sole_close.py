@@ -228,6 +228,46 @@ class ErrorReportingTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
 
+class LocalFilesTests(unittest.TestCase):
+    """Where the files live, and how they are written."""
+
+    def setUp(self):
+        import tempfile
+        from unittest import mock
+        import qbo_sole_close as q
+        self.q, self.mock, self.dir = q, mock, Path(tempfile.mkdtemp())
+
+    def test_mac_app_keeps_its_files_in_application_support(self):
+        with self.mock.patch.object(self.q.sys, "frozen", True, create=True), \
+             self.mock.patch.object(self.q.Path, "home", return_value=self.dir):
+            self.assertEqual(self.q.data_dir(), self.dir / "Library" / "Application Support" / "qbo_sole_close")
+        self.assertEqual(self.q.data_dir(), self.q.HERE)
+
+    def test_write_private_keeps_links_and_creates_files_private(self):
+        import stat
+        (self.dir / "sandbox").mkdir()
+        target, link = self.dir / "sandbox" / "config.json", self.dir / "config.json"
+        target.write_text("{}")
+        link.symlink_to("sandbox/config.json")
+        with self.mock.patch.object(self.q.os, "chmod"):   # private from creation, not only after chmod
+            self.q.write_private(link, {"a": 1})
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(json.loads(target.read_text()), {"a": 1})
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+
+    def test_setup_config_without_keys_or_with_bad_entries(self):
+        path = self.dir / "config.json"
+        with self.mock.patch.object(self.q, "CONFIG_PATH", path):
+            self.assertEqual(self.q.setup_config(),
+                             ({"environment": "sandbox", "redirect_uri": self.q.DEFAULT_REDIRECT}, ""))
+            path.write_text("{oops")
+            self.assertIn("config.json could not be read", self.q.setup_config()[1])
+            path.write_text(json.dumps({"environment": "sandbox", "redirect_uri": "http://localhost:99999/callback"}))
+            cfg, problem = self.q.setup_config()
+            self.assertEqual(cfg["redirect_uri"], self.q.DEFAULT_REDIRECT)
+            self.assertIn("invalid port", problem)
+
+
 class DiscoveryTests(unittest.TestCase):
     """OAuth addresses come from Intuit's discovery document, fetched once per run."""
 
@@ -269,7 +309,8 @@ class SetupPageTests(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.config, self.tokens = self.dir / "config.json", self.dir / "tokens.json"
         self.config.write_text(json.dumps({"redirect_uri": "http://localhost:0/callback",
-                                           "client_id": "id", "environment": "sandbox"}))
+                                           "client_id": "id", "client_secret": "s3cret-value",
+                                           "environment": "sandbox"}))
         self.log = self.dir / "qbo_sole_close.log"
         for name, value in (("CONFIG_PATH", self.config), ("TOKENS_PATH", self.tokens), ("LOG_PATH", self.log)):
             patcher = mock.patch.object(q, name, value)
@@ -430,6 +471,233 @@ class SetupPageTests(unittest.TestCase):
         conn = http.client.HTTPConnection(*self.host.split(":"), timeout=3)
         conn.request("GET", "/", headers={"Host": self.host})
         self.assertEqual(conn.getresponse().status, 200)
+
+    # ---- your own app keys, entered on the page
+    def keyless(self):
+        self.server.cfg = {"environment": "sandbox", "redirect_uri": f"http://{self.host}/callback"}
+        self.config.unlink()
+
+    def keys_form(self, **fields):
+        form = {"client_id": "abc", "client_secret": "xyz-secret", "environment": "sandbox",
+                "redirect_uri": f"http://{self.host}/callback"}
+        form.update(fields)
+        return self.http("POST", "/keys", form)
+
+    def test_keyless_config_shows_the_keys_form_first(self):
+        self.keyless()
+        _, body = self.http("GET", "/")
+        self.assertIn("Client ID", body)
+        self.assertNotIn("Connect to QuickBooks", body)
+
+    def test_saving_keys_stores_them_privately_and_offers_connect(self):
+        import stat
+        self.keyless()
+        _, body = self.keys_form()
+        saved = json.loads(self.config.read_text())
+        self.assertEqual((saved["client_id"], saved["client_secret"], saved["environment"], saved["redirect_uri"]),
+                         ("abc", "xyz-secret", "sandbox", f"http://{self.host}/callback"))
+        self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), 0o600)
+        self.assertIn("Connect to QuickBooks", body)
+        self.assertNotIn("xyz-secret", body)
+
+    def test_bad_key_entries_are_refused_with_a_reason(self):
+        for fields, message in (({"client_secret": ""}, "Enter both the client ID and the client secret."),
+                                ({"client_id": ""}, "Enter both the client ID and the client secret."),
+                                ({"environment": "staging"}, "Choose sandbox or production."),
+                                ({"redirect_uri": "ftp://x/callback"}, "must start with http:// or https://"),
+                                ({"redirect_uri": f"http://{self.host}/elsewhere"}, "must end in /callback"),
+                                ({"redirect_uri": "http://localhost:1/callback"}, "A localhost redirect address must be")):
+            with self.subTest(**fields):
+                self.keyless() if self.config.exists() else None
+                _, body = self.keys_form(**fields)
+                self.assertIn(message, body)
+                self.assertFalse(self.config.exists())
+
+    def test_blank_secret_keeps_the_saved_one_and_the_connection(self):
+        self.connected()
+        self.keys_form(client_id="id", client_secret="")
+        self.assertEqual(json.loads(self.config.read_text())["client_secret"], "s3cret-value")
+        self.assertTrue(self.tokens.exists())
+
+    def test_new_keys_drop_the_old_connection(self):
+        self.connected()
+        self.keys_form(client_id="another-app")
+        self.assertFalse(self.tokens.exists())
+
+    def test_the_secret_never_appears_in_a_page(self):
+        self.connected()
+        bodies = [self.http("GET", "/")[1], self.http("POST", "/keys-form", {})[1],
+                  self.keys_form(environment="staging", client_secret="")[1]]
+        for body in bodies:
+            self.assertNotIn("s3cret-value", body)
+
+    # ---- posting the close from the page
+    def ready_to_post(self, existing=()):
+        cfg = json.loads(self.config.read_text())
+        cfg.update(owners_draw_account_id="2", paid_in_capital_account_id="3")
+        self.config.write_text(json.dumps(cfg))
+        self.fake = FakeQBO(existing)
+        self.server.new_qbo = lambda: self.fake
+        self.connected()
+
+    def digest_on_page(self):
+        import re
+        return re.search(r'name=post_confirm value="([0-9a-f]{16})"', self.http("GET", "/")[1]).group(1)
+
+    def test_page_shows_the_entry_and_a_post_button(self):
+        self.ready_to_post()
+        _, body = self.http("GET", "/")
+        self.assertIn("Post close", body)
+        self.assertIn("Debit   Paid-In Capital                            2000.00", body)
+
+    def test_post_needs_the_tick(self):
+        self.ready_to_post()
+        _, body = self.http("POST", "/post", {})
+        self.assertIn("Tick the box to confirm you checked the entry.", body)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_ticked_post_posts_the_entry_once(self):
+        self.ready_to_post()
+        _, body = self.http("POST", "/post", {"post_confirm": self.digest_on_page()})
+        self.assertIn("Posted journal entry CLOSE-2025 (Id 99).", body)
+        self.assertEqual(self.fake.calls, [("POST", "journalentry")])
+        self.assertEqual([l["Amount"] for l in self.fake.body["Line"]], [5000.0, 2000.0, 7000.0])
+
+    def test_changed_books_refuse_an_old_tick(self):
+        self.ready_to_post()
+        digest = self.digest_on_page()
+        self.books = fake_books("5000", "-6000", "10000")
+        _, body = self.http("POST", "/post", {"post_confirm": digest})
+        self.assertIn("The books changed since you checked the entry.", body)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_already_posted_shows_no_button_and_posts_nothing(self):
+        self.ready_to_post(existing=[{"Id": "7"}])
+        self.assertNotIn("Post close", self.http("GET", "/")[1])
+        _, body = self.http("POST", "/post", {"post_confirm": "0" * 16})
+        self.assertIn("Nothing posted.", body)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_two_simultaneous_posts_post_once(self):
+        import threading, time
+        self.ready_to_post()
+        digest = self.digest_on_page()
+        fake = self.fake
+        def request(method, path, params=None, body=None):
+            fake.calls.append((method, path))
+            time.sleep(0.3)          # QuickBooks takes a moment before the new entry shows up
+            fake.existing.append({"Id": "99"})
+            return {"JournalEntry": {"Id": "99"}}
+        fake.request = request
+        threads = [threading.Thread(target=self.http, args=("POST", "/post", {"post_confirm": digest}))
+                   for _ in range(2)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.assertEqual(fake.calls, [("POST", "journalentry")])
+
+    def test_post_refuses_saved_accounts_that_fail_the_checks(self):
+        self.ready_to_post()
+        cfg = json.loads(self.config.read_text())
+        cfg["paid_in_capital_account_id"] = "1"   # Retained Earnings as the capital account
+        self.config.write_text(json.dumps(cfg))
+        draw, retained = self.books.equity[1], self.books.equity[0]
+        # A tick valid for exactly this entry, so only the account checks can stop the post.
+        digest = self.q.entry_digest(self.q.close_summary(FakeQBO(), self.books, draw, retained))
+        _, body = self.http("POST", "/post", {"post_confirm": digest})
+        self.assertIn("Retained Earnings can&#x27;t be used for either account.", body)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_positive_draw_posts_only_with_its_confirmation(self):
+        self.books = fake_books("5000", "700", "10000")
+        self.ready_to_post()
+        digest = self.digest_on_page()
+        _, body = self.http("POST", "/post", {"post_confirm": digest})
+        self.assertIn("has a credit balance", body)
+        self.assertEqual(self.fake.calls, [])
+        _, body = self.http("POST", "/post", {"post_confirm": digest, "confirm_positive_draw": "2"})
+        self.assertIn("Posted journal entry CLOSE-2025 (Id 99).", body)
+        self.assertEqual(self.fake.calls, [("POST", "journalentry")])
+
+    def test_second_launch_finds_the_running_page_without_quickbooks(self):
+        import app
+        calls = []
+        self.connected()   # a full page load would now call QuickBooks
+        self.server.new_qbo = lambda: calls.append("qbo") or FakeQBO()
+        self.assertTrue(app.page_running(self.host))
+        self.assertEqual(calls, [])
+        self.assertFalse(app.page_running("localhost:1"))
+        cfg = {"redirect_uri": "http://127.0.0.1:8080/callback"}
+        self.assertEqual(app.page_address(self.q, cfg), "127.0.0.1:8080")
+        self.assertEqual(app.page_address(self.q, {"redirect_uri": "https://abc.ngrok-free.app/callback"}),
+                         "localhost:8080")
+
+    def test_preview_of_unsaved_choices_shows_no_post_button(self):
+        self.ready_to_post()
+        _, body = self.http("POST", "/preview", {"owners_draw": "3", "paid_in_capital": "2"})
+        self.assertNotIn("Post close", body)
+
+    # ---- tunnel: the public address reaches only the QuickBooks callback
+    def test_tunnel_redirect_listens_locally_and_exposes_only_the_callback(self):
+        import http.client, socket, threading
+        with socket.socket() as sock:
+            sock.bind(("localhost", 0))
+            port = sock.getsockname()[1]
+        cfg = {**json.loads(self.config.read_text()),
+               "redirect_uri": "https://abc.ngrok-free.app/callback", "local_port": port}
+        server = self.q.SetupServer(cfg, new_qbo=lambda: FakeQBO(), read=lambda qbo: self.books)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.assertEqual((server.server_address[1], server.expected_host), (port, f"localhost:{port}"))
+        statuses = {}
+        for host, path in (("abc.ngrok-free.app", "/"), ("abc.ngrok-free.app", "/callback?state=wrong"),
+                           (f"localhost:{port}", "/"), ("evil.test", "/callback?state=wrong")):
+            conn = http.client.HTTPConnection("localhost", port, timeout=5)
+            conn.request("GET", path, headers={"Host": host})
+            statuses[(host, path)] = conn.getresponse().status
+            conn.close()
+        self.assertEqual(list(statuses.values()), [403, 200, 200, 403])
+        conn = http.client.HTTPConnection("localhost", port, timeout=5)
+        conn.request("POST", "/post", body=f"form_token={server.form_token}",
+                     headers={"Host": "abc.ngrok-free.app", "Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(conn.getresponse().status, 403)
+        conn.close()
+
+    def test_callback_pages_leak_no_sign_in_link_and_retire_the_state(self):
+        state = self.server.state
+        _, body = self.http("GET", "/callback?state=wrong", host=self.host)
+        self.assertNotIn(state, body)
+        self.assertNotIn("client_id", body)
+        self.assertIn("Return to the setup page", body)
+        _, body = self.http("GET", f"/callback?state={state}&code=x&realmId=1")
+        self.assertIn("State mismatch", body)   # the old state no longer works
+
+    def test_other_start_errors_are_reported(self):
+        import errno
+        from unittest import mock
+        with mock.patch.object(self.q, "SetupServer", side_effect=OSError(errno.EACCES, "Permission denied")):
+            with self.assertRaises(SystemExit) as ctx:
+                self.q.setup({"redirect_uri": "http://localhost:8080/callback"})
+        self.assertTrue(str(ctx.exception).startswith("Could not start the setup page on localhost:8080:"))
+
+    def test_page_stops_after_idle_time(self):
+        import time
+        from unittest import mock
+        class Idle:
+            done, expected_host, timeout = False, "localhost:1", None
+            last_seen = time.time() - 120
+            requests = 0
+            def handle_request(self):
+                raise AssertionError("the idle page should have stopped before waiting for a request")
+            def server_close(self):
+                pass
+        idle = Idle()
+        with mock.patch.object(self.q, "SetupServer", return_value=idle), \
+             mock.patch.object(self.q, "IDLE_SECONDS", 60), mock.patch.object(self.q.webbrowser, "open"):
+            self.q.setup({"redirect_uri": "http://localhost:1/callback"})
+        self.assertEqual(idle.requests, 0)   # handle_request would have raised
 
     def test_expected_host_comes_from_redirect_uri(self):
         import socket

@@ -26,12 +26,14 @@ only read your QuickBooks data (they may save a renewed sign-in pass to `tokens.
 
 ## What it writes to QuickBooks Online
 
-Only when you run `close`, and only if no `CLOSE-<year>` entry exists, it posts
+Only when you run `close` or click **Post close** on the setup page (after ticking
+the box that you checked the entry), and only if no `CLOSE-<year>` entry exists, it posts
 one journal entry closing Owner's Draw. It changes nothing else in your books.
 
 ## What it stores, and where
 
-Three files in the script's folder on your computer. The script sets their file
+Three files on your computer: in the script's folder, or, for the Mac app, in
+`~/Library/Application Support/qbo_sole_close/` (a folder only you can open). The script sets their file
 permissions to `600` each time it writes one, so only your user account can read
 them. The README tells you to do the same for `config.json` when you create it.
 

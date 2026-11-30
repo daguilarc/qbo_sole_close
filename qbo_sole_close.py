@@ -33,12 +33,15 @@ chosen accounts; tokens.json holds the saved connection. Keep both private.
 import argparse
 import base64
 import datetime as dt
+import errno
+import hashlib
 import hmac
 import html
 import json
 import os
 import secrets
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -63,9 +66,23 @@ except ImportError:
 from closing_rule import INSUFFICIENT, NOTHING, RECLASSIFY, plan_cents
 
 HERE = Path(__file__).resolve().parent
-CONFIG_PATH = HERE / "config.json"
-TOKENS_PATH = HERE / "tokens.json"
-LOG_PATH = HERE / "qbo_sole_close.log"
+
+
+def data_dir():
+    """Where config, tokens and the log live: next to the script, or, for the Mac app
+    (PyInstaller sets sys.frozen), in the user's Application Support folder."""
+    if getattr(sys, "frozen", False):
+        return Path.home() / "Library" / "Application Support" / "qbo_sole_close"
+    return HERE
+
+
+DATA_DIR = data_dir()
+CONFIG_PATH = DATA_DIR / "config.json"
+TOKENS_PATH = DATA_DIR / "tokens.json"
+LOG_PATH = DATA_DIR / "qbo_sole_close.log"
+DEFAULT_REDIRECT = "http://localhost:8080/callback"
+LOCAL_HOSTS = ("localhost", "127.0.0.1")
+IDLE_SECONDS = 30 * 60   # the setup page stops after this long without a request
 SUPPORT_URL = "https://github.com/daguilarc/qbo_sole_close/issues"
 
 # Intuit's OAuth discovery documents list the current sign-in, token and revocation addresses.
@@ -163,8 +180,53 @@ def load_config():
 
 
 def write_private(path, data):
-    path.write_text(json.dumps(data, indent=2) + "\n")
-    os.chmod(path, 0o600)
+    """Write JSON readable only by you, atomically. A symbolic link (for example
+    config.json -> sandbox/config.json) stays a link; its target gets the new contents."""
+    target = path.resolve()
+    tmp = target.with_name(target.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(data, indent=2) + "\n")
+    os.chmod(tmp, 0o600)   # a leftover .tmp could have other permissions
+    os.replace(tmp, target)
+
+
+def redirect_problem(uri):
+    """Why a redirect address can't be used, or "" when it can."""
+    u = urllib.parse.urlparse(uri)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return "The redirect address must start with http:// or https:// and name a host."
+    try:
+        u.port
+    except ValueError:
+        return "The redirect address has an invalid port."
+    if u.path in ("", "/"):
+        return "The redirect address needs a path, such as /callback."
+    return ""
+
+
+def has_keys(cfg):
+    return all(cfg.get(k) and not str(cfg[k]).startswith("PASTE-") for k in ("client_id", "client_secret"))
+
+
+def setup_config():
+    """The setup page's config and a problem to show (or ""): the saved config.json,
+    or a starting one without keys."""
+    cfg = {"environment": "sandbox", "redirect_uri": DEFAULT_REDIRECT}
+    if not CONFIG_PATH.exists():
+        return cfg, ""
+    try:
+        cfg.update(json.loads(CONFIG_PATH.read_text()))
+    except (json.JSONDecodeError, OSError) as e:
+        return cfg, f"config.json could not be read ({e}). Enter your keys again."
+    if cfg.get("environment") not in API_BASE:
+        cfg["environment"] = "sandbox"
+        return cfg, 'The saved environment was not "sandbox" or "production"; check your keys.'
+    problem = redirect_problem(cfg.get("redirect_uri", ""))
+    if problem:
+        cfg["redirect_uri"] = DEFAULT_REDIRECT
+        return cfg, f"{problem} The setup page uses {DEFAULT_REDIRECT} until you change it."
+    return cfg, ""
 
 
 def log_error(message):
@@ -385,17 +447,32 @@ def connect_url(cfg, state):
         "redirect_uri": cfg["redirect_uri"], "state": state})
 
 
+def local_port(cfg):
+    """The port the setup page listens on, always on this Mac. A localhost redirect address
+    names it; a public one (a tunnel such as ngrok, which production needs) forwards to
+    `local_port` in config.json, 8080 unless set."""
+    redirect = urllib.parse.urlparse(cfg["redirect_uri"])
+    if redirect.hostname in LOCAL_HOSTS:
+        return 80 if redirect.port is None else redirect.port
+    return int(cfg.get("local_port", 8080))
+
+
 class SetupServer(ThreadingHTTPServer):
     """Serves the setup page. `new_qbo` and `read` are swappable for tests."""
-    def __init__(self, cfg, new_qbo=None, read=None):
+    def __init__(self, cfg, new_qbo=None, read=None, problem=""):
         redirect = urllib.parse.urlparse(cfg["redirect_uri"])
-        self.cfg, self.callback_path = cfg, redirect.path
-        self.expected_host = redirect.netloc
+        port = local_port(cfg)
+        self.cfg, self.callback_path, self.problem = cfg, redirect.path, problem
+        # The page and its forms answer only to the local address. Through a tunnel, the
+        # public address reaches the QuickBooks callback and nothing else.
+        self.expected_host = redirect.netloc if redirect.hostname in LOCAL_HOSTS else f"localhost:{port}"
+        self.public_host = redirect.netloc
         self.form_token, self.state = secrets.token_urlsafe(24), secrets.token_urlsafe(16)
         self.new_qbo, self.read = new_qbo or QBO, read or read_books
-        self.done = False
+        self.post_lock = threading.Lock()   # one post at a time: never two CLOSE entries
+        self.done, self.last_seen = False, time.time()
         self.daemon_threads = True
-        super().__init__((redirect.hostname, 80 if redirect.port is None else redirect.port), SetupHandler)
+        super().__init__(("localhost", port), SetupHandler)
 
 
 class SetupHandler(BaseHTTPRequestHandler):
@@ -410,18 +487,22 @@ class SetupHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def host_ok(self):
-        if self.headers.get("Host") == self.server.expected_host:
+    def host_ok(self, callback=False):
+        self.server.last_seen = time.time()
+        host = self.headers.get("Host")
+        if host == self.server.expected_host or (callback and host == self.server.public_host):
             return True
         self.send_page("<p class=err>Forbidden.</p>", 403)
         return False
 
     def do_GET(self):
-        if not self.host_ok():
-            return
         url = urllib.parse.urlparse(self.path)
+        if not self.host_ok(callback=(url.path == self.server.callback_path)):
+            return
         if url.path == self.server.callback_path:
             return self.callback(dict(urllib.parse.parse_qsl(url.query)))
+        if url.path == "/ping":   # lets a second launch of the app find this page without QuickBooks calls
+            return self.send_page("<p>Running.</p>")
         if url.path != "/":
             return self.send_page("<p>Not found.</p>", 404)
         self.send_page(self.render())
@@ -442,25 +523,36 @@ class SetupHandler(BaseHTTPRequestHandler):
             return self.send_page("<p>Setup closed. You can close this tab.</p>")
         if path in ("/preview", "/save"):
             return self.send_page(self.render(form, save=(path == "/save")))
+        if path == "/keys-form":
+            return self.send_page(self.render_keys())
+        if path == "/keys":
+            return self.send_page(self.save_keys(form))
+        if path == "/post":
+            return self.send_page(self.post_close(form))
         self.send_page("<p>Not found.</p>", 404)
 
     def callback(self, q):
-        if q.get("state") != self.server.state:
+        """Intuit's sign-in return. It may arrive through a public tunnel, so its pages never
+        carry the sign-in link or form token, and every attempt retires the state value."""
+        expected, self.server.state = self.server.state, secrets.token_urlsafe(16)
+        back = (f'<p><a href="http://{esc(self.server.expected_host)}/">Return to the setup page</a> '
+                "on this Mac to connect again.</p>")
+        if not hmac.compare_digest(q.get("state", "").encode(), expected.encode()):
             log_error("Setup page: state mismatch on the QuickBooks callback (possible CSRF); asked to connect again.")
-            return self.send_page("<p class=err>State mismatch. Please connect again.</p>" + self.connect_html())
+            return self.send_page("<p class=err>State mismatch. Please connect again.</p>" + back)
         if "code" not in q or "realmId" not in q:
             log_error(f"Setup page: authorization failed: {q.get('error', 'no code returned')}")
             return self.send_page(f"<p class=err>Authorization failed: {esc(q.get('error', 'no code returned'))}</p>"
-                                  + self.connect_html())
+                                  + back)
         try:
             tok = token_request(self.server.cfg, {"grant_type": "authorization_code", "code": q["code"],
                                                   "redirect_uri": self.server.cfg["redirect_uri"]})
             save_tokens(tok, q["realmId"])
         except SystemExit as e:
             log_error(e.code)
-            return self.send_page(f"<p class=err>{esc(e.code)}</p>" + self.connect_html())
+            return self.send_page(f"<p class=err>{esc(e.code)}</p>" + back)
         self.send_response(303)
-        self.send_header("Location", "/")
+        self.send_header("Location", f"http://{self.server.expected_host}/")   # back to the local page
         self.end_headers()
 
     def connect_html(self, again=False):
@@ -468,19 +560,143 @@ class SetupHandler(BaseHTTPRequestHandler):
         return (f'<p><a href="{esc(connect_url(self.server.cfg, self.server.state))}">'
                 f"<button type=button>{word} to QuickBooks</button></a></p>")
 
+    def keys_button(self):
+        return (f'<form method=post action="/keys-form">{self.token_input()}'
+                "<button>Change app keys</button></form>")
+
+    def token_input(self):
+        return f'<input type=hidden name=form_token value="{esc(self.server.form_token)}">'
+
+    def render_keys(self, problem="", values=None):
+        """The form for your own Intuit app's keys. The secret is never put back in the page."""
+        cfg, values = self.server.cfg, values or {}
+        cid = values.get("client_id", cfg.get("client_id", "") if has_keys(cfg) else "")
+        env = values.get("environment", cfg.get("environment", "sandbox"))
+        redirect = values.get("redirect_uri", cfg.get("redirect_uri", DEFAULT_REDIRECT))
+        secret_hint = "leave blank to keep the saved one" if has_keys(cfg) else ""
+        envs = "".join(f'<option value="{e}"{" selected" if e == env else ""}>{e}</option>' for e in API_BASE)
+        return ((f"<p class=err>{esc(problem)}</p>" if problem else "")
+                + "<h2>Your Intuit app keys</h2><p>Use your own app's keys from developer.intuit.com "
+                "(your app's Keys &amp; credentials page). Register the redirect address below on that "
+                "app exactly as written. The keys stay on this Mac.</p>"
+                f'<form method=post action="/keys">{self.token_input()}'
+                f'<label for=client_id>Client ID</label><input id=client_id name=client_id value="{esc(cid)}" size=60>'
+                f'<label for=client_secret>Client secret</label><input id=client_secret name=client_secret '
+                f'type=password placeholder="{secret_hint}" size=60>'
+                f'<label for=environment>Environment</label><select id=environment name=environment>{envs}</select>'
+                f'<label for=redirect_uri>Redirect address</label><input id=redirect_uri name=redirect_uri '
+                f'value="{esc(redirect)}" size=60><button>Save keys</button></form>')
+
+    def save_keys(self, form):
+        cfg = dict(self.server.cfg)
+        cid = form.get("client_id", "").strip()
+        secret = form.get("client_secret", "").strip() or (cfg.get("client_secret", "") if has_keys(cfg) else "")
+        env, redirect = form.get("environment", ""), form.get("redirect_uri", "").strip()
+        values = {"client_id": cid, "environment": env, "redirect_uri": redirect}
+        if not cid or not secret:
+            return self.render_keys("Enter both the client ID and the client secret.", values)
+        if env not in API_BASE:
+            return self.render_keys("Choose sandbox or production.", values)
+        problem = redirect_problem(redirect)
+        u = urllib.parse.urlparse(redirect)
+        if not problem and u.path != self.server.callback_path:
+            problem = f"The redirect address must end in {self.server.callback_path}."
+        if not problem and u.hostname in LOCAL_HOSTS and u.netloc != self.server.expected_host:
+            problem = f"A localhost redirect address must be http://{self.server.expected_host}{self.server.callback_path}."
+        if problem:
+            return self.render_keys(problem, values)
+        new_app = (cid, secret, env) != (cfg.get("client_id"), cfg.get("client_secret"), cfg.get("environment"))
+        cfg.update(client_id=cid, client_secret=secret, environment=env, redirect_uri=redirect)
+        write_private(CONFIG_PATH, cfg)
+        self.server.cfg, self.server.public_host = cfg, u.netloc
+        if new_app:   # a connection made with other keys must not reach this app's company
+            TOKENS_PATH.resolve().unlink(missing_ok=True)
+        return "<p class=ok>Keys saved.</p>" + self.render()
+
     def render(self, form=None, save=False):
+        note = f"<p class=err>{esc(self.server.problem)}</p>" if self.server.problem else ""
+        self.server.problem = ""
+        if not has_keys(self.server.cfg):
+            return note + self.render_keys()
         if not TOKENS_PATH.exists():
-            return "<p>Not connected to QuickBooks yet.</p>" + self.connect_html()
+            return note + "<p>Not connected to QuickBooks yet.</p>" + self.connect_html() + self.keys_button()
         try:
             qbo = self.server.new_qbo()
             books = self.server.read(qbo)
-            return self.render_form(qbo, books, form, save)
+            page = self.render_form(qbo, books, form, save)
+            if form is None or save:   # after a Preview of unsaved choices, show no Post button
+                page += self.render_close(qbo, books)
+            return note + page + self.keys_button()
         except SystemExit as e:
             log_error(e.code)
-            return f"<p class=err>{esc(e.code)}</p>" + self.connect_html(again=True)
+            return note + f"<p class=err>{esc(e.code)}</p>" + self.connect_html(again=True) + self.keys_button()
         except Exception as e:  # e.g. a damaged tokens.json; keep the page up and offer Reconnect
             log_error(f"{type(e).__name__}: {e}")
-            return f"<p class=err>{esc(type(e).__name__)}: {esc(e)}</p>" + self.connect_html(again=True)
+            return (note + f"<p class=err>{esc(type(e).__name__)}: {esc(e)}</p>"
+                    + self.connect_html(again=True) + self.keys_button())
+
+    def saved_pair(self, books):
+        cfg = json.loads(CONFIG_PATH.read_text())
+        return saved_account(books, cfg, "owners_draw"), saved_account(books, cfg, "paid_in_capital")
+
+    def render_close(self, qbo, books):
+        """The year's entry for the saved accounts, with a Post button when there is one to post."""
+        head = "<h2>Close the year</h2>"
+        draw, capital = self.saved_pair(books)
+        if not draw or not capital:
+            return head + "<p>Choose and save your two accounts above before posting.</p>"
+        verdict = accept(draw["Id"], capital["Id"], [a["Id"] for a in books.equity], books.re_acct["Id"],
+                         balance(books.rows, draw), True)
+        if verdict != "ok":
+            return head + f"<p class=err>{esc(PROBLEM_MESSAGES[verdict])}</p>"
+        s = close_summary(qbo, books, draw, capital)
+        text = summary_text(s) + ([f"ERROR: {s.message}"] if s.status == "insufficient" else [])
+        page = head + "<pre>" + esc("\n".join(text)) + "</pre>"
+        if s.status != "planned":
+            return page
+        box = ""
+        if balance(books.rows, draw) > 0:
+            box = (f'<p><label><input type=checkbox name=confirm_positive_draw value="{esc(draw["Id"])}"> '
+                   f"{esc(account_label(draw))} has a credit balance; tick to confirm it is your Owner's Draw "
+                   "account.</label></p>")
+        return (page + f'<form method=post action="/post">{self.token_input()}{box}'
+                f'<p><label><input type=checkbox name=post_confirm value="{entry_digest(s)}"> '
+                f"I checked this entry. Post {esc(s.doc_number)} to QuickBooks.</label></p>"
+                "<button>Post close</button></form>"
+                f"<p>To reverse a posted entry, delete {esc(s.doc_number)} in QuickBooks.</p>")
+
+    def post_close(self, form):
+        """Post the year's entry, once, only for the exact entry the user ticked."""
+        with self.server.post_lock:
+            try:
+                qbo = self.server.new_qbo()
+                books = self.server.read(qbo)
+                draw, capital = self.saved_pair(books)
+                if not draw or not capital:
+                    msg = "<p class=err>Choose and save your two accounts above before posting.</p>"
+                else:
+                    confirmed = form.get("confirm_positive_draw") == draw["Id"]
+                    verdict = accept(draw["Id"], capital["Id"], [a["Id"] for a in books.equity],
+                                     books.re_acct["Id"], balance(books.rows, draw), confirmed)
+                    s = close_summary(qbo, books, draw, capital) if verdict == "ok" else None
+                    if s is None:
+                        msg = f"<p class=err>{esc(PROBLEM_MESSAGES[verdict])}</p>"
+                    elif s.status != "planned":
+                        msg = "<p class=err>Nothing posted.</p>"
+                    elif not form.get("post_confirm"):
+                        msg = "<p class=err>Tick the box to confirm you checked the entry.</p>"
+                    elif form["post_confirm"] != entry_digest(s):
+                        msg = "<p class=err>The books changed since you checked the entry. Check it again below.</p>"
+                    else:
+                        created = post_entry(qbo, s)
+                        msg = f"<p class=ok>Posted journal entry {esc(s.doc_number)} (Id {esc(created['Id'])}).</p>"
+            except SystemExit as e:
+                log_error(e.code)
+                msg = f"<p class=err>{esc(e.code)}</p>"
+            except Exception as e:
+                log_error(f"{type(e).__name__}: {e}")
+                msg = f"<p class=err>{esc(type(e).__name__)}: {esc(e)}</p>"
+        return msg + self.render()
 
     def render_form(self, qbo, books, form, save):
         choices = [a for a in books.equity if a["Id"] != books.re_acct["Id"]]
@@ -538,17 +754,20 @@ class SetupHandler(BaseHTTPRequestHandler):
                 + self.connect_html(again=True))
 
 
-def setup(cfg):
+def setup(cfg, problem=""):
     try:
-        server = SetupServer(cfg)
+        server = SetupServer(cfg, problem=problem)
     except OSError as e:
-        port = urllib.parse.urlparse(cfg["redirect_uri"]).port or 80
-        sys.exit(f"Port {port} is in use; close the other program or change redirect_uri.")
+        port = local_port(cfg)
+        if e.errno == errno.EADDRINUSE:
+            sys.exit(f"Port {port} is in use; close the other program or change redirect_uri.")
+        sys.exit(f"Could not start the setup page on localhost:{port}: {e}")
     url = f"http://{server.expected_host}/"
     print(f"Setup page: {url}  (press Ctrl+C or click Done to stop)")
     webbrowser.open(url)
+    server.timeout = 60   # wake up each minute to check for idleness
     try:
-        while not server.done:
+        while not server.done and time.time() - server.last_seen < IDLE_SECONDS:
             server.handle_request()
     except KeyboardInterrupt:
         pass
@@ -629,7 +848,13 @@ def run_close(qbo, books, post):
     if not post:
         print("Dry run: nothing posted.")
         return
-    created = qbo.request("POST", "journalentry", body={
+    created = post_entry(qbo, s)
+    print(f"Posted journal entry {s.doc_number} (Id {created['Id']}).")
+
+
+def post_entry(qbo, s):
+    """Post the planned closing entry in summary `s`; returns QuickBooks' JournalEntry."""
+    return qbo.request("POST", "journalentry", body={
         "TxnDate": s.entry_date.isoformat(),
         "DocNumber": s.doc_number,
         "PrivateNote": f"Automated Owner's Draw close for fiscal year ending {s.fy_end}.",
@@ -641,7 +866,19 @@ def run_close(qbo, books, post):
                                        "AccountRef": {"value": s.accounts[role]["Id"]}},
         } for posting, _, amount, role in s.lines],
     })["JournalEntry"]
-    print(f"Posted journal entry {s.doc_number} (Id {created['Id']}).")
+
+
+def entry_digest(s):
+    """A short fingerprint of exactly what a summary would post, so a confirmation
+    tick only counts for the entry the user saw."""
+    seen = [s.doc_number, str(s.entry_date), [(p, n, str(a), r) for p, n, a, r in s.lines],
+            [(label, str(amount)) for label, amount in s.balances]]
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:16]
+
+
+def saved_account(books, cfg, role):
+    """The saved account for `role` if it is still an active equity account, else None."""
+    return next((a for a in books.equity if a["Id"] == cfg.get(f"{role}_account_id")), None)
 
 
 def main():
@@ -661,7 +898,7 @@ def run_command():
     cmd = ap.parse_args().command
 
     if cmd in ("setup", "connect", "accounts"):
-        setup(load_config())
+        setup(*setup_config())
         return
     qbo = QBO()
     if cmd == "refresh":

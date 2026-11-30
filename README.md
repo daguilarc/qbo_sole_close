@@ -39,7 +39,9 @@ tool's rule, set by the owner of this repo.
 The entry is dated the **first day of the new fiscal year** and gets the journal number
 `CLOSE-<year>`. For a fiscal year that ends December 31, 2025, the entry is dated January 1,
 2026 and numbered `CLOSE-2025`. If you run it again for the same year, it sees
-that entry and stops, so it never posts twice.
+that entry and stops instead of posting it again. The setup page also posts one entry at a
+time. (Two copies running at once, such as Terminal `close` during a page post, aren't
+coordinated, so don't do that.)
 
 Balance amounts are whole cents. An amount with sub-cent precision (more than two
 decimal places) raises an error instead of being rounded — the closing rule and its
@@ -152,9 +154,45 @@ python3 qbo_sole_close.py dump-report  print the raw Balance Sheet data
 
 ---
 
-## Where you run it
+## Get it: the Mac app (no Terminal)
 
-This is a script you run from the **Terminal** app on a Mac. It is not an installed app. Nothing needs installing: macOS
+qbo_sole_close is free, open-source software under the MIT License. Each company runs its own
+copy with its **own** Intuit app and keys; nothing is hosted, and the author holds no keys
+that you could use. Your keys, connection and log stay on your Mac.
+
+1. **Download** `QBO-Sole-Close-mac.zip` from the
+   [latest release](https://github.com/daguilarc/qbo_sole_close/releases/latest), open it,
+   and drag **QBO Sole Close** into your Applications folder. It runs on Apple-silicon and
+   Intel Macs.
+2. **First open.** The app is not signed by Apple, so macOS blocks it the first time.
+   Double-click it once, then open **System Settings → Privacy & Security**, scroll down, and
+   click **Open Anyway** next to QBO Sole Close. After that it opens normally.
+3. **Your own Intuit app.** At <https://developer.intuit.com>, create a free developer account
+   and an app with the QuickBooks Online Accounting scope. On the app's **Development**
+   settings, add the redirect URI `http://localhost:8080/callback`. Its **Keys &
+   credentials** page shows the client ID and client secret.
+4. **In QBO Sole Close** (it opens a page in your browser):
+   1. Paste your client ID and secret, keep **sandbox**, and click **Save keys**.
+   2. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
+   3. Choose your Owner's Draw and Paid-In Capital accounts, then **Preview** and **Save**.
+   4. Under **Close the year**, check the entry. To post it, tick the box and click
+      **Post close**. To undo, delete the `CLOSE-<year>` entry in QuickBooks.
+   5. Click **Done** to quit. The app also quits after 30 minutes without use; opening it
+      again brings the page back.
+5. **Keep it connected.** Intuit ends a connection that goes unused for about 100 days. Open
+   the app now and then, or click **Reconnect** when it asks.
+
+**Your real books need Intuit's approval of your own app.** Sandbox keys work right away. For
+a real company, your app needs **production** keys, which Intuit releases after you complete
+its free app assessment questionnaire, and a public HTTPS redirect address (see Part 3). The
+author does not hold production keys: every company gets its own.
+
+The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. The rest of this
+README describes running the script from source in Terminal, which works the same way.
+
+## Where you run it (from source)
+
+This is a script you run from the **Terminal** app on a Mac. Nothing needs installing: macOS
 already has Python 3, and the script uses only Python's built-in libraries.
 
 1. Open **Terminal**: press ⌘-Space, type `Terminal`, and press Return.
@@ -247,6 +285,10 @@ expires, run `setup` again and click **Reconnect to QuickBooks**.
 
 To change the accounts later, run `python3 qbo_sole_close.py setup` again.
 
+The same page has a **Close the year** section. It shows the entry for your saved accounts;
+to post it from the page instead of with `close`, tick the box confirming you checked it and
+click **Post close**.
+
 ### Step 4. Set up test balances in the sandbox
 
 The sample sandbox company may not have owner's draws in last year. In the sandbox, add a
@@ -325,16 +367,22 @@ This part has not been run on a real company yet.
 - **Redirect URI:** the address Intuit sends you back to after you sign in.
 - **Tunnel:** a service, such as ngrok, that gives your Mac a temporary public web address.
 
-1. In the developer portal, complete your app's **production** settings and the **app
-   assessment** questionnaire to get production keys.
+1. In the developer portal, complete your own app's **production** settings and the **app
+   assessment** questionnaire to get production keys. Each company does this for its own
+   app; the author holds no production keys.
 2. Production rejects `http://localhost` redirect addresses; it needs a public **HTTPS**
-   one, but only for the one-time connect step on the setup page. Intuit's own MCP server README
-   suggests a temporary tunnel such as ngrok (`https://<id>.ngrok-free.app/callback`) for
-   that handshake. After it, the saved connection works locally with no public address.
-3. In `config.json`, use the production `client_id` / `client_secret` and set
-   `"environment": "production"`.
-4. Run `python3 qbo_sole_close.py setup` again, connect the real company, choose its
-   accounts, and check the Preview before scheduling anything.
+   one, but only for the one-time connect step. Start a tunnel such as ngrok to port 8080
+   (`ngrok http 8080`), and register `https://<id>.ngrok-free.app/callback` as the app's
+   production redirect URI. The setup page keeps running on your Mac at
+   `http://localhost:8080/`; through the tunnel it answers only Intuit's sign-in return,
+   nothing else. Don't use ngrok's `--host-header=rewrite` option: it would make tunnel
+   requests look local. After connecting, the saved connection works without the tunnel.
+3. On the setup page, click **Change app keys**: paste the production client ID and secret,
+   choose **production**, and enter the `https://…/callback` address. (From source, the same
+   values go in `config.json`; `"local_port"` sets a port other than 8080.) New keys end the
+   old connection, so you connect again.
+4. Connect the real company, choose its accounts, and check the entry before posting or
+   scheduling anything.
 
 ---
 
@@ -347,6 +395,8 @@ This part has not been run on a real company yet.
 | `essay.md` | the write-up: how the proofs and Pacioli work |
 | `_config.yml`, `_layouts/` | GitHub Pages site settings and page layout |
 | `qbo_sole_close.log` | error messages with date and time, for troubleshooting (created on the first error; private) |
+| `app.py` | starts the Mac app (opens the setup page); PyInstaller bundles it with Python |
+| `LICENSE` | the MIT License |
 | `environment.yml` | conda environment for the verification tools (Python, Java, Nagini); not needed to run the close |
 | `closing_rule.py` | the closing rule over whole cents, with the Nagini assertions that restate `Spec` |
 | `config.example.json` | template for your `config.json` |
@@ -440,6 +490,13 @@ The QuickBooks connection itself isn't covered by these tests; the sandbox steps
 its test.
 
 ## Credits and licenses
+
+qbo_sole_close itself is released under the [MIT License](LICENSE).
+
+The Mac app bundles third-party software, each under its own license: the Python runtime
+(Python Software Foundation License), the `certifi` certificate list (Mozilla Public License
+2.0, source at <https://github.com/certifi/python-certifi>), and PyInstaller's launcher (GPL
+with an exception that allows bundling into any app).
 
 The bookkeeping Pacioli encodes is the construction in D. Ellerman, "On Double-Entry
 Bookkeeping: The Mathematical Treatment", *Accounting Education* 23(5):483–501, 2014
