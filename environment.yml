@@ -1,0 +1,23 @@
+# Verification tools for qbo_sole_close: Nagini (a verifier for Python) and the
+# Java it runs on. Running the close itself needs none of this, because
+# qbo_sole_close.py uses only the Python standard library. Lean comes from elan,
+# not conda (see README, "Tests and the formal model").
+#
+# Pinned to the versions that verified closing_rule.py on 2026-11-29: Python
+# 3.13.5 and the pip packages below, with OpenJDK 26.0.2 (conda-forge's build of
+# that release is 26.0.2.1).
+#
+#   conda env create -f environment.yml
+#   conda activate qbo-verify
+name: qbo-verify
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13.5
+  - openjdk=26.0.2.1
+  - pip
+  - pip:
+      - nagini==1.3.1
+      - jpype1==1.7.1
+      - z3-solver==4.16.0.0
+      - mypy==1.5.0

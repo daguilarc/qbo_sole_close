@@ -19,6 +19,10 @@ owner withdrew cash):
     Capital (the rest) / Cr Owner's Draw.
   * The rest exceeds Paid-In Capital -> error, nothing posted.
 
+Amounts are whole cents; an amount with sub-cent precision is refused
+(SubCentAmountError), never rounded. The rule itself is plan_cents in
+closing_rule.py, which Nagini proves matches the Lean model in formal/.
+
 The entry is dated the first day of the new fiscal year (QuickBooks moves last
 year's net income into Retained Earnings that day) and numbered CLOSE-<year>;
 a second run for the same year stops instead of posting twice.
@@ -45,6 +49,19 @@ from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
+try:
+    import nagini_contracts.contracts  # noqa: F401  (installed only where Nagini runs)
+except ImportError:
+    # closing_rule.py imports Nagini's contract names, which do nothing at run
+    # time. Register a stand-in so this script needs only the standard library.
+    import types
+    _contracts = types.ModuleType("nagini_contracts.contracts")
+    _contracts.Pure = lambda func: func
+    _contracts.Assert = _contracts.Implies = lambda *args: None
+    sys.modules["nagini_contracts"] = types.ModuleType("nagini_contracts")
+    sys.modules["nagini_contracts.contracts"] = _contracts
+from closing_rule import INSUFFICIENT, NOTHING, RECLASSIFY, plan_cents
+
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
 TOKENS_PATH = HERE / "tokens.json"
@@ -62,8 +79,9 @@ ACCOUNT_ROLES = (("owners_draw", "Owner's Draw"), ("paid_in_capital", "Paid-In C
 
 
 # ---------------------------------------------------------------- closing rule
-# Formal model and proofs: formal/QboSoleClose.lean. test_qbo_sole_close.py checks this
-# function against the model's answers in formal/cases.jsonl.
+# The rule itself is `plan_cents` in closing_rule.py, over whole cents. Nagini proves it
+# meets the Lean specification `Spec` in formal/QboSoleClose.lean, which only the proved
+# rule `plan` meets. This section converts Balance Sheet amounts to cents and back.
 
 class InsufficientCapitalError(Exception):
     pass
@@ -76,31 +94,52 @@ class EntryLine:
     amount: Decimal
 
 
+class SubCentAmountError(ValueError):
+    pass
+
+
+def to_cents(amount):
+    """Quantize to whole cents, refusing sub-cent input instead of silently
+    rounding: Balance Sheet amounts are two-decimal strings, so sub-cent
+    precision means bad data, and rounding could mis-post."""
+    d = Decimal(amount)
+    if d != d.quantize(CENT):
+        raise SubCentAmountError(
+            f"Amount {amount} has sub-cent precision; expected at most 2 decimal places.")
+    return d.quantize(CENT)
+
+
+def cents(amount):
+    """Whole cents as an int; exact, since to_cents has refused sub-cent input."""
+    return int(amount * 100)
+
+
+def dollars(n):
+    """Cents back to a two-decimal amount (30000 -> 300.00)."""
+    return Decimal(n).scaleb(-2)
+
+
 def plan_closing_entry(retained_earnings, owners_draw, paid_in_capital):
     """Return the journal-entry lines, or None when there is nothing to post."""
-    re_ = Decimal(retained_earnings).quantize(CENT)
-    draw = (-Decimal(owners_draw)).quantize(CENT)   # amount withdrawn, positive
-    capital = Decimal(paid_in_capital).quantize(CENT)
-    owners = Decimal(owners_draw).quantize(CENT)
-    if owners > 0:
-        return [EntryLine("owners_draw", "Debit", owners),
-                EntryLine("paid_in_capital", "Credit", owners)]
-
-    if re_ <= 0 or draw <= 0:
+    re_ = to_cents(retained_earnings)
+    owners = to_cents(owners_draw)
+    capital = to_cents(paid_in_capital)
+    kind, a, b = plan_cents(cents(re_), cents(owners), cents(capital))
+    if kind == RECLASSIFY:
+        return [EntryLine("owners_draw", "Debit", dollars(a)),
+                EntryLine("paid_in_capital", "Credit", dollars(a))]
+    if kind == NOTHING:
         return None
-
-    from_re = min(re_, draw)
-    from_capital = draw - from_re
-    if from_capital > 0 and from_capital > capital:
+    if kind == INSUFFICIENT:
+        draw = -owners   # amount withdrawn, positive
         raise InsufficientCapitalError(
             f"The Owner's Draw account ({draw}) exceeds available capital "
             f"(retained earnings {re_} + paid-in capital {capital}). "
             "Please check account settings and previous year-end closings.")
-
-    lines = [EntryLine("retained_earnings", "Debit", from_re)]
-    if from_capital:
-        lines.append(EntryLine("paid_in_capital", "Debit", from_capital))
-    lines.append(EntryLine("owners_draw", "Credit", draw))
+    lines = [EntryLine("retained_earnings", "Debit", dollars(a))]
+    if b:
+        lines.append(EntryLine("paid_in_capital", "Debit", dollars(b)))
+    lines.append(EntryLine("owners_draw", "Credit", dollars(a + b)))
     return lines
 
 

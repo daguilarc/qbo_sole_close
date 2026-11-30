@@ -1,7 +1,7 @@
 # QuickBooks Online: Owner's Draw year-end close
 
 Once a year, `qbo_sole_close.py` closes a sole proprietor's **Owner's Draw** account in
-QuickBooks Online. It's one script.
+QuickBooks Online. The closing rule it applies is in `closing_rule.py`, which Nagini verifies.
 
 ## What it posts
 
@@ -21,6 +21,85 @@ Earnings on the first day of the new year.
 The entry is dated the **first day of the new fiscal year** and gets the journal number
 `CLOSE-<year>` (for example `CLOSE-2026`). If you run it again for the same year, it sees
 that entry and stops, so it never posts twice.
+
+Balance amounts are whole cents. An amount with sub-cent precision (more than two
+decimal places) raises an error instead of being rounded — the closing rule and its
+proofs are defined over whole cents, so such an amount means bad data, not a rounding
+decision.
+
+## How it works, and what the proofs add
+
+This is the most basic adjusting entry a sole proprietor needs at year end. It is small on
+purpose, so the method is easy to see.
+
+### How the tool works, end to end
+
+1. **Read.** It reads the Balance Sheet as of the last day of the fiscal year. That report
+   shows the year's net income on its own line; the script adds it to Retained Earnings.
+2. **Decide.** It applies the rule in the table above to three balances: Owner's Draw,
+   Retained Earnings, and Paid-In Capital. The rule picks one entry, or none.
+3. **Post once.** It posts that entry, dated the first day of the new fiscal year and
+   numbered `CLOSE-<year>`.
+4. **Refuse a second post.** Before posting, it looks for a `CLOSE-<year>` entry. If one
+   exists, it stops.
+
+```mermaid
+flowchart TD
+    A[Read the year-end Balance Sheet] --> B{Owner's Draw has a credit balance?}
+    B -- yes --> R[Plan: reclassify that balance to Paid-In Capital]
+    B -- no --> C{Owner's Draw is a withdrawal and Retained Earnings is above zero?}
+    C -- no --> N[Plan: nothing]
+    C -- yes --> D{Draw more than Retained Earnings, and the rest more than Paid-In Capital?}
+    D -- yes --> E[Error: post nothing]
+    D -- no --> F[Plan: closing entry]
+    R --> G{CLOSE-year already posted?}
+    F --> G
+    G -- yes --> S[Stop: post nothing]
+    G -- no --> P[Post one journal entry dated the first day of the new fiscal year]
+```
+
+### What the proofs add
+
+The library the model is built on, Pacioli, guarantees two things for any entry built with
+it. Every entry balances: debits equal credits. And an entry that touches no asset account
+leaves total claims on the business (liabilities plus equity) unchanged. Add this
+repository's judgment that all three accounts are equity, and that means total equity is
+unchanged. Those guarantees do not show that the amounts are right. An entry can balance
+and still take the wrong amount from the wrong account.
+
+This repository's own theorems cover the amounts:
+
+- The close credits Owner's Draw with the full draw, so the account ends at zero (R3).
+- The close takes from Retained Earnings first and never takes it below zero (R4, R6).
+- The close takes from Paid-In Capital only after Retained Earnings runs out, and never
+  takes it below zero (R5, R6).
+- The close posts nothing exactly when the draw is not a contribution and either retained
+  earnings is zero or below or there are no draws (R7′). It raises the error exactly when
+  retained earnings is above zero, the draw exceeds it, and the rest exceeds Paid-In
+  Capital (R8). A negative capital balance alone does not raise the error.
+- The close moves a positive draw balance to Paid-In Capital for exactly that amount, which
+  zeroes the draw (R9, R10).
+- Each reclassification entry balances (R12) and leaves total equity unchanged (R11).
+- `plan`'s outcome meets `Spec`, the specification that gathers R3, R4, R6, R7′, R8 and R9
+  into one statement (R13). Any outcome that meets `Spec` is the one `plan` gives (R14).
+
+Human judgment sits in named definitions in the Lean file. Each has a comment that says who
+ruled it and when:
+
+- `classify` treats all three accounts as equity, with Owner's Draw as contra-equity
+  (ruled 2026-11-11). R2 and R11 use it.
+- `positiveDrawIsContribution` treats a credit balance in Owner's Draw as owner
+  contributions (ruled 2026-11-15). R7′, R9 and R10 state it as a condition. R3 to R6 and
+  R8 depend on it through the rule itself, without stating it. The specification `Spec` (R13, R14) names it.
+- `separateAccounts` and `drawNeedsConfirmation` are the setup page's account rules (ruled
+  2026-11-15). S1 uses them.
+
+Outside the proofs: the QuickBooks connection (sign-in, reading reports, posting entries);
+the conversion from decimal amounts to whole cents; and the journal lines that
+`plan_closing_entry` builds from the rule's answer. Unit tests cover the conversion and
+the lines. Nagini proves that `plan_cents` meets `Spec` for every input, but the hand copy
+of `Spec` into the Nagini `Assert`s is not checked by a tool. A test also checks the setup
+page's 2,400 choices against the model. That is testing, not proof.
 
 ## Commands
 
@@ -56,6 +135,12 @@ Terminal, repeat step 2 first.
 ---
 
 ## Part 1: set up and test on the sandbox
+
+**Before you start:** create your own free Intuit developer account at
+<https://developer.intuit.com>, and your own app there. Use your own `client_id` and
+`client_secret`, never someone else's. `config.json` and `tokens.json` hold your keys and
+your connection; keep them private (`.gitignore` keeps them out of git). The proofs need no
+account or API key: Lean and Nagini run offline.
 
 ### Step 1. Register the callback address with Intuit (once)
 
@@ -187,12 +272,12 @@ yet; ask for it once the sandbox test looks right.
 | File | What it is |
 | --- | --- |
 | `qbo_sole_close.py` | the app |
+| `environment.yml` | conda environment for the verification tools (Python, Java, Nagini); not needed to run the close |
+| `closing_rule.py` | the closing rule over whole cents, with the Nagini assertions that restate `Spec` |
 | `config.example.json` | template for your `config.json` |
 | `config.json` | your app keys and chosen accounts (you create it; private) |
 | `tokens.json` | the saved QuickBooks connection (created when you connect on the setup page; private) |
 | `formal/QboSoleClose.lean` | formal model of the closing rule and the setup page's account rule, built on Pacioli (see below) |
-| `formal/Cases.lean` | prints the model's answer for 1,000 cases |
-| `formal/cases.jsonl` | those 1,000 cases |
 | `formal/SelectionCases.lean` | prints the model's answer for 2,400 setup-page choices |
 | `formal/selection_cases.jsonl` | those 2,400 choices |
 | `formal/lakefile.toml` | Lean build file; pins the Pacioli dependency |
@@ -206,39 +291,75 @@ yet; ask for it once the sandbox test looks right.
 accounting mechanics in Lean 4. The closing entry is a Pacioli `Transaction`, which can't be
 constructed unless debits equal credits. Machine-checked proofs show that:
 
-1. every entry it posts, closing or reclassification, balances (Pacioli's built-in invariant),
-2. every entry it posts only moves amounts between equity accounts, so total equity is unchanged (from
-   Pacioli's accounting-equation theorem),
-3. it zeroes Owner's Draw,
-4. it leaves Retained Earnings at zero or above,
-5. it never takes Paid-In Capital below zero,
-6. it uses capital only after Retained Earnings is used up,
-7. it posts nothing exactly when the draw is zero, or there are draws and retained earnings ≤ 0,
-8. it errors exactly when the draw exceeds retained earnings and the shortfall exceeds capital,
-9. it reclassifies a positive Owner's Draw to Paid-In Capital exactly when the draw is positive, which zeroes Owner's Draw and leaves total equity unchanged,
-   and
-10. the setup page saves a choice exactly when the two accounts are different equity accounts,
-   neither is Retained Earnings, and a positive Owner's Draw balance has been confirmed.
+1. R1: every closing entry balances (debits equal credits). This is Pacioli's built-in invariant.
+2. R2: the closing entry moves amounts only between equity accounts, so total equity is
+   unchanged (from Pacioli's accounting-equation theorem).
+3. R3: the credit to Owner's Draw equals the draw, so the account closes to zero.
+4. R4: Retained Earnings is reduced by a positive amount and never goes below zero.
+5. R5: when Paid-In Capital is drawn down, it never goes below zero.
+6. R6: Paid-In Capital is touched only after Retained Earnings is used up.
+7. R7′: nothing is posted exactly when the draw is not a contribution and either retained
+   earnings is zero or below, or there are no draws.
+8. R8: the error fires exactly when retained earnings is above zero, the draw exceeds it,
+   and the shortfall exceeds Paid-In Capital.
+9. R9: a reclassification is planned exactly when the draw is a contribution, for the amount
+   of the draw balance.
+10. R10: the reclassification zeroes Owner's Draw.
+11. R11: the reclassification moves an amount only between equity accounts, so total equity is
+    unchanged (as R2).
+12. R12: every reclassification entry balances (as R1).
+13. S1: the setup page saves a selection exactly when the two accounts are separate equity
+    accounts, neither is Retained Earnings, and any positive Owner's Draw balance has been
+    confirmed.
+14. R13: `plan`'s outcome meets `Spec`, which gathers R3, R4, R6, R7′, R8 and R9 into one
+    statement. `Spec` names the contribution judgment.
+15. R14: any outcome that meets `Spec` is the outcome `plan` gives, so `Spec` describes the
+    rule exactly.
 
-The model prints its answer for 1,000 balance combinations to `formal/cases.jsonl`, and for
-2,400 setup-page choices to `formal/selection_cases.jsonl`. The tests require
-`qbo_sole_close.py` to give the same answer for every one, and check that both files match
-the current model.
+**The Python rule, checked by Nagini.** `closing_rule.py` holds `plan_cents`, the closing
+rule over whole cents, and `closing_rule_spec`, which restates `Spec` as one Nagini `Assert`
+per clause. Nagini is a verifier for Python: it proves each `Assert` holds for `plan_cents`
+on every integer input. With R13 and R14, that shows `plan_cents` gives the same outcome as
+`plan` on every input. The one step no tool checks is the hand transcription of `Spec` into
+the `Assert`s.
+
+The setup page's 2,400 choices are checked by a test, not a proof: `formal/SelectionCases.lean`
+prints the model's verdict for each, and the Python `accept` function must match.
 
 **Where the proofs are checked:** on GitHub, by the workflow in `.github/workflows/ci.yml`,
-on every push. Pacioli depends on Mathlib, which is several gigabytes, so the check runs on
-GitHub's machines instead of yours. Locally, `python3 -m unittest -v` runs the Python tests
-and skips the model check unless you've built the model.
+on every push. That workflow builds the Lean model, installs Java and Nagini 1.3.1, and runs
+the tests with `REQUIRE_LEAN_MODEL=1` and `REQUIRE_NAGINI=1`, which turn a missing tool into
+a failure instead of a skipped test. The Nagini step has not run on GitHub yet. Pacioli depends on Mathlib, which is several gigabytes,
+so the Lean build runs on GitHub's machines instead of yours. Locally, `python3 -m unittest -v`
+runs the Python tests and skips the Nagini check and the setup-page check when their tool is
+missing.
 
-To build it locally anyway (downloads Mathlib's prebuilt files into `formal/.lake`):
+To build the model locally anyway, install Lean with elan (its official installer; it reads
+`formal/lean-toolchain` and fetches Lean 4.32.0), then build. The build downloads Mathlib's
+prebuilt files into `formal/.lake`:
 
 ```
+curl https://elan.lean-lang.org/elan-init.sh -sSf | sh
 cd formal
 lake exe cache get
 lake build
-lake exe cases > cases.jsonl
 lake exe selection-cases > selection_cases.jsonl
 ```
+
+To run the Nagini check yourself, create the verification environment from
+`environment.yml` once, with conda. It holds Python, Java and Nagini at the versions that
+verified this repository. Lean is not in it; install Lean with elan as above. Running the
+close itself needs no environment: `qbo_sole_close.py` uses only the Python standard library.
+
+```
+conda env create -f environment.yml
+conda activate qbo-verify
+nagini closing_rule.py
+```
+
+A passing run prints `Verification successful`. Without Nagini, or when Nagini can't start
+(for example, no Java), the test `test_closing_rule_verifies_with_nagini` skips. The test
+finds `nagini` on your PATH or in a `.venv-nagini` folder inside the repository.
 
 The QuickBooks connection itself isn't covered by these tests; the sandbox steps above are
 its test.

@@ -10,11 +10,15 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 from decimal import Decimal as D
 from pathlib import Path
 
-from qbo_sole_close import InsufficientCapitalError, accept, plan_closing_entry, report_rows
+from qbo_sole_close import (InsufficientCapitalError, SubCentAmountError, accept,
+                            plan_closing_entry, report_rows)
+
+HERE = Path(__file__).resolve().parent
 
 
 def as_tuples(lines):
@@ -22,21 +26,41 @@ def as_tuples(lines):
 
 
 class PlanClosingEntryTests(unittest.TestCase):
-    def test_draw_smaller_than_retained_earnings_leaves_remainder_in_re(self):
-        lines = plan_closing_entry(retained_earnings=D("50000.00"),
-                                   owners_draw=D("-30000.00"),
-                                   paid_in_capital=D("10000.00"))
+    # Nagini proves the rule itself (plan_cents in closing_rule.py) for every input in
+    # cents. These tests cover the edge Nagini does not see: converting amounts to cents
+    # and back, building the entry lines, the error's message text, and sub-cent handling.
+
+    def test_draw_within_retained_earnings_omits_capital_line(self):
+        lines = plan_closing_entry(D("50000.00"), D("-30000.00"), D("10000.00"))
         self.assertEqual(as_tuples(lines), [
             ("retained_earnings", "Debit", D("30000.00")),
             ("owners_draw", "Credit", D("30000.00")),
+        ])
+        self.assertTrue(all(str(l.amount).endswith(".00") for l in lines))
+
+    def test_positive_draw_is_reclassified(self):
+        lines = plan_closing_entry(D("5000.00"), D("700.00"), D("10000.00"))
+        self.assertEqual(as_tuples(lines), [
+            ("owners_draw", "Debit", D("700.00")),
+            ("paid_in_capital", "Credit", D("700.00")),
         ])
 
-    def test_draw_equal_to_retained_earnings_zeroes_both(self):
-        lines = plan_closing_entry(D("30000.00"), D("-30000.00"), D("0.00"))
-        self.assertEqual(as_tuples(lines), [
-            ("retained_earnings", "Debit", D("30000.00")),
-            ("owners_draw", "Credit", D("30000.00")),
-        ])
+    def test_no_draw_plans_nothing(self):
+        self.assertIsNone(plan_closing_entry(D("5000.00"), D("0.00"), D("10000.00")))
+
+    def test_runs_without_nagini(self):
+        # The user's Mac has no Nagini: the script must fall back to its stand-in.
+        code = ("import sys; sys.modules['nagini_contracts'] = None\n"
+                "from decimal import Decimal as D\n"
+                "import qbo_sole_close as q\n"
+                "assert not hasattr(sys.modules['nagini_contracts.contracts'], '__file__')\n"
+                "print([(l.role, l.posting, str(l.amount)) for l in "
+                "q.plan_closing_entry(D('20000.00'), D('-30000.00'), D('10000.00'))])")
+        out = subprocess.run([sys.executable, "-c", code], cwd=HERE, capture_output=True,
+                             text=True, check=True).stdout
+        self.assertEqual(out.strip(), "[('retained_earnings', 'Debit', '20000.00'), "
+                         "('paid_in_capital', 'Debit', '10000.00'), "
+                         "('owners_draw', 'Credit', '30000.00')]")
 
     def test_draw_larger_than_retained_earnings_takes_rest_from_capital(self):
         lines = plan_closing_entry(D("20000.00"), D("-30000.00"), D("10000.00"))
@@ -46,31 +70,17 @@ class PlanClosingEntryTests(unittest.TestCase):
             ("owners_draw", "Credit", D("30000.00")),
         ])
 
-    def test_positive_draw_is_reclassified(self):
-        want = [("owners_draw", "Debit", D("700.00")), ("paid_in_capital", "Credit", D("700.00"))]
-        for args in ((D("-500.00"), D("700.00"), D("0.00")), (D("5000.00"), D("700.00"), D("10000.00"))):
-            self.assertEqual([(l.role, l.posting, l.amount) for l in plan_closing_entry(*args)], want)
-
     def test_shortfall_beyond_capital_raises_and_plans_nothing(self):
         with self.assertRaises(InsufficientCapitalError) as ctx:
             plan_closing_entry(D("20000.00"), D("-30000.00"), D("5000.00"))
         self.assertIn("exceeds available capital", str(ctx.exception))
 
-    def test_negative_capital_is_ignored_when_not_needed(self):
-        lines = plan_closing_entry(D("100.00"), D("-50.00"), D("-5.00"))
-        self.assertEqual(as_tuples(lines), [
-            ("retained_earnings", "Debit", D("50.00")),
-            ("owners_draw", "Credit", D("50.00")),
-        ])
-
-    def test_zero_retained_earnings_does_nothing(self):
-        self.assertIsNone(plan_closing_entry(D("0.00"), D("-30000.00"), D("50000.00")))
-
-    def test_negative_retained_earnings_does_nothing(self):
-        self.assertIsNone(plan_closing_entry(D("-500.00"), D("-30000.00"), D("50000.00")))
-
-    def test_no_draws_does_nothing(self):
-        self.assertIsNone(plan_closing_entry(D("50000.00"), D("0.00"), D("10000.00")))
+    def test_subcent_amounts_are_refused_not_rounded(self):
+        for args in ((D("100.005"), D("-50.00"), D("0.00")),
+                     (D("100.00"), D("-50.005"), D("0.00")),
+                     (D("100.00"), D("-50.00"), D("0.005"))):
+            with self.assertRaises(SubCentAmountError):
+                plan_closing_entry(*args)
 
     def test_entry_always_balances(self):
         cases = [(D("50000"), D("-30000"), D("0")),
@@ -348,13 +358,29 @@ class SetupPageTests(unittest.TestCase):
         self.assertIn(f"Port {self.host.split(':')[1]} is in use", str(ctx.exception))
 
 
-FORMAL = Path(__file__).resolve().parent / "formal"
-CASES = FORMAL / "cases.jsonl"
+FORMAL = HERE / "formal"
 SELECTION_CASES = FORMAL / "selection_cases.jsonl"
 
 
+class ClosingRuleVerifiedTests(unittest.TestCase):
+    """Nagini proves closing_rule.py meets the Lean specification `Spec`."""
+
+    def test_closing_rule_verifies_with_nagini(self):
+        nagini = shutil.which("nagini") or shutil.which("nagini", path=str(HERE / ".venv-nagini" / "bin"))
+        if nagini is None:
+            if os.environ.get("REQUIRE_NAGINI"):
+                self.fail("Nagini not installed, but REQUIRE_NAGINI is set")
+            self.skipTest("Nagini not installed; cannot confirm closing_rule.py is verified")
+        result = subprocess.run([nagini, "closing_rule.py"], cwd=HERE, capture_output=True, text=True)
+        # Nagini exits 0 even when verification fails, so read its verdict. No verdict at
+        # all means Nagini could not run (for example, no Java): skip unless required.
+        if "Verification" not in result.stdout and not os.environ.get("REQUIRE_NAGINI"):
+            self.skipTest("Nagini could not run: " + (result.stderr.strip().splitlines() or ["?"])[-1])
+        self.assertIn("Verification successful", result.stdout, result.stdout + result.stderr)
+
+
 class MatchesLeanModelTests(unittest.TestCase):
-    """qbo_sole_close.py must agree with the proved Lean model on every grid case."""
+    """The setup page's accept must agree with the proved Lean model on every grid case."""
 
     def test_cases_file_is_current_with_model(self):
         lake = shutil.which("lake") or shutil.which("lake", path=str(Path.home() / ".elan" / "bin"))
@@ -362,37 +388,11 @@ class MatchesLeanModelTests(unittest.TestCase):
             if os.environ.get("REQUIRE_LEAN_MODEL"):
                 self.fail("Lean model not built, but REQUIRE_LEAN_MODEL is set")
             self.skipTest("Lean model not built (run `lake build` in formal/); "
-                          "cannot confirm cases.jsonl matches QboSoleClose.lean")
-        for exe, path in (("cases", CASES), ("selection-cases", SELECTION_CASES)):
-            fresh = subprocess.run([lake, "exe", exe], cwd=FORMAL,
-                                   capture_output=True, text=True, check=True).stdout
-            self.assertEqual(fresh, path.read_text(), f"Regenerate with `lake exe {exe} > {path.name}` in formal/")
-
-    def test_python_matches_model(self):
-        cases = [json.loads(line) for line in CASES.read_text().splitlines()]
-        self.assertEqual(len(cases), 1000)
-        for c in cases:
-            cents = lambda k: D(c[k]) / 100
-            with self.subTest(**{k: c[k] for k in ("re", "draw", "capital")}):
-                if c["outcome"] == "insufficient":
-                    with self.assertRaises(InsufficientCapitalError):
-                        plan_closing_entry(cents("re"), cents("draw"), cents("capital"))
-                    continue
-                lines = plan_closing_entry(cents("re"), cents("draw"), cents("capital"))
-                if c["outcome"] == "reclassify":
-                    self.assertEqual({(l.role, l.posting): l.amount for l in lines},
-                                     {("owners_draw", "Debit"): cents("amount"),
-                                      ("paid_in_capital", "Credit"): cents("amount")})
-                    continue
-                if c["outcome"] == "nothing":
-                    self.assertIsNone(lines)
-                    continue
-                got = {(l.role, l.posting): l.amount for l in lines}
-                want = {("retained_earnings", "Debit"): cents("from_re"),
-                        ("owners_draw", "Credit"): cents("credit")}
-                if c["from_capital"]:
-                    want[("paid_in_capital", "Debit")] = cents("from_capital")
-                self.assertEqual(got, want)
+                          "cannot confirm selection_cases.jsonl matches QboSoleClose.lean")
+        fresh = subprocess.run([lake, "exe", "selection-cases"], cwd=FORMAL,
+                               capture_output=True, text=True, check=True).stdout
+        self.assertEqual(fresh, SELECTION_CASES.read_text(),
+                         "Regenerate with `lake exe selection-cases > selection_cases.jsonl` in formal/")
 
     def test_python_accept_matches_model(self):
         rows = [json.loads(line) for line in SELECTION_CASES.read_text().splitlines()]

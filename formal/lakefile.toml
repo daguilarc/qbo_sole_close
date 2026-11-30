@@ -18,9 +18,5 @@ rev = "06b1e85bd0339fe572dda5793dd7b8be53de7d54"
 name = "QboSoleClose"
 
 [[lean_exe]]
-name = "cases"
-root = "Cases"
-
-[[lean_exe]]
 name = "selection-cases"
 root = "SelectionCases"

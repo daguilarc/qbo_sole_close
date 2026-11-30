@@ -24,13 +24,17 @@ corresponds to Pacioli checking balance separately for every currency. This
 model uses one currency and does not build the group itself.
 
 Inputs are Balance Sheet balances in whole cents (`Int`, credit balances positive,
-so the Owner's Draw balance is negative when the owner withdrew cash). Outputs
-are Pacioli magnitudes (`ℕ` cents).
+so the Owner's Draw balance is negative when the owner withdrew cash). The
+implementation refuses sub-cent input (`to_cents` in `qbo_sole_close.py`) rather
+than rounding, so every value reaching this model is an exact number of cents.
+Outputs are Pacioli magnitudes (`ℕ` cents).
 
-The Python implementation is not generated from this model. Correspondence is
-checked by `Cases.lean` (`lake exe cases > cases.jsonl`), which prints this
-model's answer for every case in a grid; test_qbo_sole_close.py requires
-`plan_closing_entry` to give the same answer on each one.
+The Python implementation is not generated from this model. `Spec` (below)
+states what R3, R4, R6, R7′, R8 and R9 say about one outcome; R13 and R14 prove
+an outcome meets `Spec` exactly when it is `plan`'s. `closing_rule.py`
+restates `Spec` as Nagini `Assert`s, and Nagini proves the Python rule
+`plan_cents` meets them for every input (`nagini closing_rule.py`, run by
+test_qbo_sole_close.py).
 -/
 import Pacioli
 
@@ -48,7 +52,7 @@ inductive Acct where
 /-- Chart-of-accounts judgment (Pacioli's `classify` seam): all three are equity.
 Owner's Draw is a contra-equity account; under Pacioli's net-pool semantics it
 is assigned to the pool it reduces. Ruled by the owner of this repo, 2026-11-11.
-`equity_unchanged` (R2) depends on this judgment. -/
+`equity_unchanged` (R2) and `reclass_equity_unchanged` (R11) depend on this judgment. -/
 def classify : Acct → AccountClass := fun _ => .claim .equity
 
 /-- Entries in one currency (`Unit`), cents (`ℕ`), with no timestamp (`Unit`). -/
@@ -153,8 +157,8 @@ theorem nothing_iff (re draw cap : Int) :
       (¬ positiveDrawIsContribution draw ∧ (re ≤ 0 ∨ draw = 0)) := by
   unfold plan positiveDrawIsContribution; split <;> (try split) <;> (try split) <;> simp_all <;> omega
 
-/-- R8: the error fires exactly when the draw exceeds retained earnings and the
-shortfall exceeds Paid-In Capital. A negative capital balance alone is not an error. -/
+/-- R8: the error fires exactly when retained earnings is positive, the draw exceeds
+it, and the shortfall exceeds Paid-In Capital. A negative capital balance alone is not an error. -/
 theorem insufficient_iff (re draw cap : Int) :
     plan re draw cap = .insufficient ↔ (re > 0 ∧ -draw > re ∧ -draw - re > cap) := by
   unfold plan positiveDrawIsContribution; split <;> (try split) <;> (try split) <;> simp_all
@@ -191,6 +195,53 @@ theorem reclass_equity_unchanged (a : ℕ) :
     simp [assetEntries, reclassTxn, reclassEntries, classify, AccountClass.isAsset]
   simp only [assetIncrease, assetDecrease, no_assets, totalBy_nil, zero_add, add_zero] at h
   exact h.symm
+
+/-! ## The rule's full specification -/
+
+/-- What R3, R4, R6, R7′, R8 and R9 say about one outcome `o` for the balances
+`re draw cap`. It names the judgment `positiveDrawIsContribution`.
+`closing_rule.py` transcribes it as the `Assert`s in `closing_rule_spec`, which
+Nagini proves `plan_cents` meets for every input. -/
+def Spec (re draw cap : Int) (o : Outcome) : Prop :=
+  (o = .nothing ↔ (¬ positiveDrawIsContribution draw ∧ (re ≤ 0 ∨ draw = 0))) ∧
+  (o = .insufficient ↔ (re > 0 ∧ -draw > re ∧ -draw - re > cap)) ∧
+  (∀ a : ℕ, o = .reclassify a ↔ (positiveDrawIsContribution draw ∧ (a : Int) = draw)) ∧
+  (∀ a b : ℕ, o = .post a b →
+     draw + ((a + b : ℕ) : Int) = 0 ∧ 0 < a ∧ re - a ≥ 0 ∧
+     (b > 0 → (a : Int) = re) ∧ ((a : Int) < re → b = 0))
+
+/-- R13: the rule meets its specification (from R3, R4, R6, R7′, R8, R9). -/
+theorem plan_meets_spec (re draw cap : Int) : Spec re draw cap (plan re draw cap) :=
+  ⟨nothing_iff re draw cap, insufficient_iff re draw cap,
+   fun a => reclassify_iff re draw cap a,
+   fun _ _ h => ⟨draw_zeroed h, (re_stays_nonneg h).1, (re_stays_nonneg h).2,
+                 (capital_only_after_re h).1, (capital_only_after_re h).2⟩⟩
+
+/-- R14: only the rule meets it: any outcome satisfying `Spec` is the one `plan`
+gives. With R13, an outcome meets `Spec` exactly when it is `plan`'s. -/
+theorem spec_unique (re draw cap : Int) (o : Outcome) (h : Spec re draw cap o) :
+    o = plan re draw cap := by
+  obtain ⟨hn, hi, hr, hp⟩ := h
+  unfold positiveDrawIsContribution at hn hr
+  unfold plan positiveDrawIsContribution
+  cases o with
+  | nothing => have := hn.1 rfl; split_ifs <;> first | rfl | omega
+  | insufficient => have := hi.1 rfl; split_ifs <;> first | rfl | omega
+  | reclassify a =>
+    have := (hr a).1 rfl
+    split_ifs <;> first | (congr 1; omega)
+  | post a b =>
+    obtain ⟨h3, h4a, h4b, h6a, h6b⟩ := hp a b rfl
+    have nn : ¬ (Outcome.post a b = .nothing) := by simp
+    have ni : ¬ (Outcome.post a b = .insufficient) := by simp
+    have nr : ¬ (positiveDrawIsContribution draw) := by
+      intro hpos
+      have := (hr draw.toNat).2 ⟨hpos, by unfold positiveDrawIsContribution at hpos; omega⟩
+      simp at this
+    unfold positiveDrawIsContribution at nr
+    have c1 := mt hn.2 nn
+    have c2 := mt hi.2 ni
+    split_ifs <;> first | omega | (simp only [Outcome.post.injEq]; constructor <;> omega)
 
 /-! ## Setup page: which accounts may be saved -/
 
