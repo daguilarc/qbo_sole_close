@@ -236,6 +236,23 @@ entries, and repeat steps 5–6.
 
 ---
 
+### Tested in the sandbox (November 29, 2026)
+
+On November 29, 2026, the owner ran this version against an Intuit sandbox company, starting
+from Retained Earnings 5,000.00 (all net income), Owner's Draw −7,000.00 and Paid-In Capital
+10,000.00:
+
+| Test | Result |
+| --- | --- |
+| `close` | posted `CLOSE-2025`: Dr Retained Earnings 5,000.00, Dr Paid-In Capital 2,000.00, Cr Owner's Draw 7,000.00; reading it back from QuickBooks showed the same lines |
+| `close` again | found `CLOSE-2025` and posted nothing |
+| `dry-run` with the draw at −3,000.00 | planned Dr Retained Earnings 3,000.00, Cr Owner's Draw 3,000.00, with no Paid-In Capital line |
+| `dry-run` with the draw at −16,000.00 | stopped with the insufficient-capital error and posted nothing |
+| setup page | connected, listed both equity accounts with their balances |
+
+The positive-draw reclassification and the "nothing to close" cases did not run in the
+sandbox; Nagini proves them along with the rest of the rule.
+
 ## Part 2: run it automatically
 
 | When | Command | Why |
