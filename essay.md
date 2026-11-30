@@ -42,7 +42,7 @@ The rest of this essay explains how those guarantees are made.
 > **What the proofs are, in accountant terms**
 >
 > - **Lean** and **Nagini** are programs that check a rule against every possible set of balances, not just the cases a person tries. Lean checks the model of the rule. Nagini checks the Python rule itself.
-> - **Pacioli** is a library of accounting definitions written for Lean.
+> - **Pacioli** is a library of accounting definitions written for Lean. It is named after Luca Pacioli, whose 1494 treatise first codified double-entry bookkeeping (§1).
 
 ## How the close works, end to end, and what the proofs add
 
