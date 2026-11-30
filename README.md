@@ -55,6 +55,15 @@ decision.
 - **To undo it,** delete the `CLOSE-<year>` journal entry in QuickBooks. If you run `close`
   again after that, it posts a new one.
 
+## If something goes wrong
+
+The script stops and prints what went wrong. It also saves the message, with the date and
+time, to `qbo_sole_close.log` in its folder (readable only by you, never sent anywhere). When
+QuickBooks itself returns the error, the message includes Intuit's transaction ID
+(`intuit_tid`), which Intuit support asks for. For help, open an issue at
+<https://github.com/daguilarc/qbo_sole_close/issues> and include the line from the log. The
+setup page shows the same link at the bottom.
+
 ## How it works, and what the proofs add
 
 This is the most basic adjusting entry a sole proprietor needs at year end. It is small on
@@ -337,6 +346,7 @@ This part has not been run on a real company yet.
 | `PRIVACY.md`, `EULA.md` | privacy policy and end-user license agreement |
 | `essay.md` | the write-up: how the proofs and Pacioli work |
 | `_config.yml`, `_layouts/` | GitHub Pages site settings and page layout |
+| `qbo_sole_close.log` | error messages with date and time, for troubleshooting (created on the first error; private) |
 | `environment.yml` | conda environment for the verification tools (Python, Java, Nagini); not needed to run the close |
 | `closing_rule.py` | the closing rule over whole cents, with the Nagini assertions that restate `Spec` |
 | `config.example.json` | template for your `config.json` |

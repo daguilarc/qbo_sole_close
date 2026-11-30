@@ -65,6 +65,8 @@ from closing_rule import INSUFFICIENT, NOTHING, RECLASSIFY, plan_cents
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
 TOKENS_PATH = HERE / "tokens.json"
+LOG_PATH = HERE / "qbo_sole_close.log"
+SUPPORT_URL = "https://github.com/daguilarc/qbo_sole_close/issues"
 
 # Intuit's OAuth discovery documents list the current sign-in, token and revocation addresses.
 DISCOVERY_URL = {"sandbox": "https://developer.api.intuit.com/.well-known/openid_sandbox_configuration",
@@ -165,6 +167,19 @@ def write_private(path, data):
     os.chmod(path, 0o600)
 
 
+def log_error(message):
+    """Append an error to qbo_sole_close.log (created private to you) for troubleshooting."""
+    fd = os.open(LOG_PATH, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a") as log:
+        log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {message}\n")
+
+
+def intuit_tid(e):
+    """Intuit's transaction ID for a failed response, which its support team asks for."""
+    tid = e.headers.get("intuit_tid") if e.headers else None
+    return f" (intuit_tid {tid})" if tid else ""
+
+
 def unreachable(e):
     """The message for a network failure reaching Intuit."""
     hint = ("\nThis Python has no root certificates. Run it with /usr/bin/python3, "
@@ -199,7 +214,7 @@ def token_request(cfg, form):
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as e:
-        sys.exit(f"Token request failed ({e.code}): {e.read().decode()}\n"
+        sys.exit(f"Token request failed ({e.code}){intuit_tid(e)}: {e.read().decode()}\n"
                  "If the connection expired, run:  python3 qbo_sole_close.py setup")
     except urllib.error.URLError as e:
         sys.exit(unreachable(e))
@@ -247,7 +262,7 @@ class QBO:
                 if e.code == 401 and attempt == 1:
                     self.refresh()
                     continue
-                sys.exit(f"QuickBooks API error {e.code} on {method} {path}: {e.read().decode()}")
+                sys.exit(f"QuickBooks API error {e.code} on {method} {path}{intuit_tid(e)}: {e.read().decode()}")
 
     def query(self, sql):
         return self.request("GET", "query", {"query": sql}).get("QueryResponse", {})
@@ -351,7 +366,9 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>qbo_sole_close
 label{{display:block;margin:1em 0 .3em;font-weight:600}}select{{font-size:16px;width:100%}}
 pre{{background:#f4f4f4;padding:1em;overflow-x:auto}}.err{{color:#b00020}}.ok{{color:#0a6b2d}}
 button{{font-size:16px;margin:1em .5em 0 0}}</style></head><body>
-<h1>Owner's Draw close: setup</h1>{body}</body></html>"""
+<h1>Owner's Draw close: setup</h1>{body}
+<p style="margin-top:3em;color:#666">Need help? <a href="https://github.com/daguilarc/qbo_sole_close/issues">Open an issue on GitHub</a>.
+Errors are saved in qbo_sole_close.log in the script's folder.</p></body></html>"""
 
 
 def esc(text):
@@ -429,8 +446,10 @@ class SetupHandler(BaseHTTPRequestHandler):
 
     def callback(self, q):
         if q.get("state") != self.server.state:
+            log_error("Setup page: state mismatch on the QuickBooks callback (possible CSRF); asked to connect again.")
             return self.send_page("<p class=err>State mismatch. Please connect again.</p>" + self.connect_html())
         if "code" not in q or "realmId" not in q:
+            log_error(f"Setup page: authorization failed: {q.get('error', 'no code returned')}")
             return self.send_page(f"<p class=err>Authorization failed: {esc(q.get('error', 'no code returned'))}</p>"
                                   + self.connect_html())
         try:
@@ -438,6 +457,7 @@ class SetupHandler(BaseHTTPRequestHandler):
                                                   "redirect_uri": self.server.cfg["redirect_uri"]})
             save_tokens(tok, q["realmId"])
         except SystemExit as e:
+            log_error(e.code)
             return self.send_page(f"<p class=err>{esc(e.code)}</p>" + self.connect_html())
         self.send_response(303)
         self.send_header("Location", "/")
@@ -456,8 +476,10 @@ class SetupHandler(BaseHTTPRequestHandler):
             books = self.server.read(qbo)
             return self.render_form(qbo, books, form, save)
         except SystemExit as e:
+            log_error(e.code)
             return f"<p class=err>{esc(e.code)}</p>" + self.connect_html(again=True)
         except Exception as e:  # e.g. a damaged tokens.json; keep the page up and offer Reconnect
+            log_error(f"{type(e).__name__}: {e}")
             return f"<p class=err>{esc(type(e).__name__)}: {esc(e)}</p>" + self.connect_html(again=True)
 
     def render_form(self, qbo, books, form, save):
@@ -623,6 +645,17 @@ def run_close(qbo, books, post):
 
 
 def main():
+    """Run one command. An error is saved to the log and shown with where to get help."""
+    try:
+        run_command()
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            log_error(e.code)
+            sys.exit(f"{e.code}\n(Saved in {LOG_PATH.name}. Support: {SUPPORT_URL})")
+        raise
+
+
+def run_command():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["setup", "connect", "accounts", "dry-run", "close", "refresh", "dump-report"])
     cmd = ap.parse_args().command

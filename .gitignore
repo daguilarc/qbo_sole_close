@@ -7,3 +7,4 @@ PLAN-close-engine.md
 .venv-nagini/
 sandbox/
 production/
+qbo_sole_close.log

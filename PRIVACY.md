@@ -31,7 +31,7 @@ one journal entry closing Owner's Draw. It changes nothing else in your books.
 
 ## What it stores, and where
 
-Two files in the script's folder on your computer. The script sets their file
+Three files in the script's folder on your computer. The script sets their file
 permissions to `600` each time it writes one, so only your user account can read
 them. The README tells you to do the same for `config.json` when you create it.
 
@@ -43,9 +43,13 @@ them. The README tells you to do the same for `config.json` when you create it.
   Intuit issued, with their expiry times. These are saved sign-in passes: the access
   token lets the script call QuickBooks, and the refresh token gets a new access token
   when the old one expires.
+- `qbo_sole_close.log`: the date, time and text of each error the script hits,
+  including QuickBooks' error details and Intuit's transaction ID. The script creates
+  it, readable only by you, on the first error.
 
 The setup page runs on your own computer. Nothing it shows leaves your machine
 except the requests to Intuit described above.
+
 
 ## Who receives your data
 
@@ -54,7 +58,7 @@ privacy policy. The script sends nothing to the author or to anyone else.
 
 ## Removing your data
 
-Delete `config.json` and `tokens.json`, and disconnect the app from your
+Delete `config.json`, `tokens.json` and `qbo_sole_close.log`, and disconnect the app from your
 QuickBooks Online company's connected apps. The author holds no copy to
 delete.
 

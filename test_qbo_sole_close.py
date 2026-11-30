@@ -184,6 +184,50 @@ FAKE_DISCOVERY = {"authorization_endpoint": "https://auth.example/authorize",
                   "token_endpoint": "https://auth.example/token"}
 
 
+class ErrorReportingTests(unittest.TestCase):
+    """Errors carry Intuit's transaction ID, go to a private log, and point to support."""
+
+    def setUp(self):
+        import tempfile
+        from unittest import mock
+        import qbo_sole_close as q
+        self.q, self.mock = q, mock
+        self.log = Path(tempfile.mkdtemp()) / "qbo_sole_close.log"
+        patcher = mock.patch.object(q, "LOG_PATH", self.log)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_api_error_includes_intuit_tid(self):
+        import email.message, io, time, urllib.error
+        headers = email.message.Message()
+        headers["intuit_tid"] = "1-abc"
+        fault = urllib.error.HTTPError("https://x", 400, "Bad Request", headers,
+                                       io.BytesIO(b'{"Fault":{"type":"ValidationFault"}}'))
+        qbo = self.q.QBO.__new__(self.q.QBO)
+        qbo.base, qbo.tokens = "https://x", {"access_token": "t", "access_expires_at": time.time() + 3600}
+        with self.mock.patch.object(self.q.urllib.request, "urlopen", side_effect=fault):
+            with self.assertRaises(SystemExit) as ctx:
+                qbo.query("select * from NoSuchEntity")
+        self.assertEqual(str(ctx.exception), 'QuickBooks API error 400 on GET query (intuit_tid 1-abc): '
+                                             '{"Fault":{"type":"ValidationFault"}}')
+
+    def test_command_error_is_logged_privately_and_points_to_support(self):
+        import stat
+        with self.mock.patch.object(self.q, "run_command", side_effect=SystemExit("boom")):
+            with self.assertRaises(SystemExit) as ctx:
+                self.q.main()
+        self.assertEqual(str(ctx.exception),
+                         f"boom\n(Saved in qbo_sole_close.log. Support: {self.q.SUPPORT_URL})")
+        self.assertTrue(self.log.read_text().rstrip().endswith("  boom"))
+        self.assertEqual(stat.S_IMODE(self.log.stat().st_mode), 0o600)
+
+    def test_clean_exit_is_not_logged(self):
+        with self.mock.patch.object(self.q, "run_command", side_effect=SystemExit(0)):
+            with self.assertRaises(SystemExit):
+                self.q.main()
+        self.assertFalse(self.log.exists())
+
+
 class DiscoveryTests(unittest.TestCase):
     """OAuth addresses come from Intuit's discovery document, fetched once per run."""
 
@@ -226,7 +270,8 @@ class SetupPageTests(unittest.TestCase):
         self.config, self.tokens = self.dir / "config.json", self.dir / "tokens.json"
         self.config.write_text(json.dumps({"redirect_uri": "http://localhost:0/callback",
                                            "client_id": "id", "environment": "sandbox"}))
-        for name, value in (("CONFIG_PATH", self.config), ("TOKENS_PATH", self.tokens)):
+        self.log = self.dir / "qbo_sole_close.log"
+        for name, value in (("CONFIG_PATH", self.config), ("TOKENS_PATH", self.tokens), ("LOG_PATH", self.log)):
             patcher = mock.patch.object(q, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -361,6 +406,12 @@ class SetupPageTests(unittest.TestCase):
         status, body = self.http("GET", f"/callback?state={self.server.state}&code=x")
         self.assertEqual(status, 200)
         self.assertIn("Authorization failed", body)
+        self.assertIn("authorization failed: no code returned", self.log.read_text())
+
+    def test_page_offers_support_and_names_the_log(self):
+        _, body = self.http("GET", "/")
+        self.assertIn(self.q.SUPPORT_URL, body)
+        self.assertIn("qbo_sole_close.log", body)
 
     def test_damaged_tokens_offer_reconnect(self):
         self.connected()
