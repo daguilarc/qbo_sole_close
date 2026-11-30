@@ -3,6 +3,9 @@
 Once a year, `qbo_sole_close.py` closes a sole proprietor's **Owner's Draw** account in
 QuickBooks Online. The closing rule it applies is in `closing_rule.py`, which Nagini verifies.
 
+Read more: the [write-up](essay.md) on how the proofs work, the [privacy policy](PRIVACY.md)
+and the [end-user license agreement](EULA.md).
+
 ## What it posts
 
 It reads the Balance Sheet on the last day of the fiscal year that just ended. "Retained
@@ -289,6 +292,9 @@ yet; ask for it once the sandbox test looks right.
 | File | What it is |
 | --- | --- |
 | `qbo_sole_close.py` | the app |
+| `PRIVACY.md`, `EULA.md` | privacy policy and end-user license agreement |
+| `essay.md` | the write-up: how the proofs and Pacioli work |
+| `_config.yml`, `_layouts/` | GitHub Pages site settings and page layout |
 | `environment.yml` | conda environment for the verification tools (Python, Java, Nagini); not needed to run the close |
 | `closing_rule.py` | the closing rule over whole cents, with the Nagini assertions that restate `Spec` |
 | `config.example.json` | template for your `config.json` |

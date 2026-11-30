@@ -120,7 +120,7 @@ their record, debits first:
 | Owner's Draw | 500 | |
 | Cash | | 500 |
 
-In the algebra: $[500 \mathbin{/\!/} 0] + [0 \mathbin{/\!/} 500]$, and the
+In the algebra: $[500 \mathbin{/\mkern-6mu/} 0] + [0 \mathbin{/\mkern-6mu/} 500]$, and the
 signed sum is $500 - 500 = 0$ — the entry balances, as every entry must.
 
 Direction, however, is relative to **account class**: a debit increases an
