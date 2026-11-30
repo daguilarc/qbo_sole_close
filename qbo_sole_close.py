@@ -3,7 +3,7 @@
   python3 qbo_sole_close.py setup        open the setup page: connect, choose the two accounts, preview
                                          (connect and accounts open the same page)
   python3 qbo_sole_close.py dry-run      show the balances and planned entry; post nothing
-  python3 qbo_sole_close.py close        post the closing entry (the January 1 job)
+  python3 qbo_sole_close.py close        post the closing entry (the year-end job)
   python3 qbo_sole_close.py refresh      renew the connection only (the monthly job)
   python3 qbo_sole_close.py dump-report  print the raw Balance Sheet data
 

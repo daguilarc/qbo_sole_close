@@ -493,8 +493,7 @@ total function over that type system. What comes out the other end:
 2. It **provably re-shuffles claims without changing property** — the
    accounting equation, machine-checked.
 3. The rule the Python runs, `plan_cents`, meets the proved specification **for every
-   integer input**. The CI workflow is set up to run that check on every push; it has not
-   run on GitHub yet.
+   integer input**, and the CI workflow runs that check on every push.
 
 A year-end close is a small thing to point a proof assistant at. But the
 pattern is general: a verified kernel, judgments marked as judgments,

@@ -6,17 +6,20 @@ QuickBooks Online. The closing rule it applies is in `closing_rule.py`, which Na
 Read more: the [write-up](essay.md) on how the proofs work, the [privacy policy](PRIVACY.md)
 and the [end-user license agreement](EULA.md).
 
+Read the sections that fit your work. Accountants who want the app read [What it posts](#what-it-posts), [What this changes in your books](#what-this-changes-in-your-books) and [Getting the Mac app without Terminal](#getting-the-mac-app-without-terminal). People using Terminal also read the Commands section and Parts 1–3. The sections on proofs, files and tests are for developers.
+
 ## What it posts
 
 It reads the Balance Sheet on the last day of the fiscal year that just ended. "Retained
 earnings" below includes that year's net income, which QuickBooks rolls into Retained
 Earnings on the first day of the new year.
 
-Paid-In Capital is the equity account that holds the owner's investment. Your chart of
+Paid-In Capital is the equity account where you record money the owner put into the business. Your chart of
 accounts may use another name for it.
 
-In this section, **draw** means the amount the owner withdrew. The Balance Sheet shows that
-amount as a negative Owner's Draw balance.
+In this section, **draw** means the amount the owner withdrew. The QuickBooks Balance Sheet
+shows that amount as a negative Owner's Draw balance; a positive Owner's Draw balance is a
+credit balance.
 
 Read the table from top to bottom. The first row that matches decides the entry.
 
@@ -30,18 +33,18 @@ Read the table from top to bottom. The first row that matches decides the entry.
 | Draw > retained earnings, and the part above retained earnings is no more than Paid-In Capital | **Dr** Retained Earnings (all of it), **Dr** Paid-In Capital (the rest), **Cr** Owner's Draw (the full draw) |
 
 A **credit (positive) Owner's Draw balance** means money was put into the business and recorded
-in Owner's Draw. The close moves that balance to Paid-In Capital. Step 3 of Part 1 shows the
-setup page's box that asks you to confirm this account choice.
+in Owner's Draw. The close moves that balance to Paid-In Capital. The setup page asks you to tick a box
+confirming this account choice (see Part 1, Step 3).
 
 Taking the shortfall from Paid-In Capital only after retained earnings is used up is this
-tool's rule, set by the owner of this repo.
+tool's rule, chosen by its author. It is a choice, not an accounting standard, so check with your
+accountant that it fits your books.
 
 The entry is dated the **first day of the new fiscal year** and gets the journal number
-`CLOSE-<year>`. For a fiscal year that ends December 31, 2025, the entry is dated January 1,
+`CLOSE-<year>`. It uses the fiscal year start month set in your QuickBooks company settings, so a fiscal year that isn't the calendar year works too. For a fiscal year that ends December 31, 2025, the entry is dated January 1,
 2026 and numbered `CLOSE-2025`. If you run it again for the same year, it sees
 that entry and stops instead of posting it again. The setup page also posts one entry at a
-time. (Two copies running at once, such as Terminal `close` during a page post, aren't
-coordinated, so don't do that.)
+time. Don't post from the Mac app and from Terminal at the same time.
 
 Balance amounts are whole cents. An amount with sub-cent precision (more than two
 decimal places) raises an error instead of being rounded — the closing rule and its
@@ -52,18 +55,20 @@ decision.
 
 - **One journal entry, or none.** Each year it posts at most one entry, numbered
   `CLOSE-<year>`. It changes nothing else in your books.
-- **No confirmation step.** `close` posts without asking, and a scheduled run does too.
-  Run `dry-run` first, or use the setup page's **Preview**, to see the entry before you post.
+- **The `close` command doesn't ask first.** `close` posts without asking, and a scheduled run
+  does too. The setup page's **Post close** button posts only after you tick a box.
+  Run `dry-run` first, or use the setup page's **Preview**, to see the entry before you post. Both show the same entry; dry-run is the Terminal command and Preview is the setup page's button.
 - **To undo it,** delete the `CLOSE-<year>` journal entry in QuickBooks. If you run `close`
   again after that, it posts a new one.
 
 ## If something goes wrong
 
 The script stops and prints what went wrong. It also saves the message, with the date and
-time, to `qbo_sole_close.log` in its folder (readable only by you, never sent anywhere). When
+time, to `qbo_sole_close.log` in its folder, or in `~/Library/Application Support/qbo_sole_close/` for the Mac app (readable only by you; nothing sends it anywhere). A line can include account names and
+amounts, so read it before you post it anywhere public. When
 QuickBooks itself returns the error, the message includes Intuit's transaction ID
-(`intuit_tid`), which Intuit support asks for. For help, open an issue at
-<https://github.com/daguilarc/qbo_sole_close/issues> and include the line from the log. The
+(`intuit_tid`), a reference code that Intuit support uses to find the request. For help, open an issue at
+<https://github.com/daguilarc/qbo_sole_close/issues> and include the line from the log, with any account names or amounts removed. The
 setup page shows the same link at the bottom.
 
 ## How it works, and what the proofs add
@@ -147,7 +152,7 @@ page's 2,400 choices against the model. That is testing, not proof.
 ```
 python3 qbo_sole_close.py setup        open the setup page: connect, choose the two accounts, preview
 python3 qbo_sole_close.py dry-run      show the balances and planned entry; post nothing
-python3 qbo_sole_close.py close        post the closing entry (the January 1 job)
+python3 qbo_sole_close.py close        post the closing entry (the year-end job)
 python3 qbo_sole_close.py refresh      renew the connection only (the monthly job)
 python3 qbo_sole_close.py dump-report  print the raw Balance Sheet data
 ```
@@ -175,10 +180,10 @@ The app opens the setup page in your browser. If no keys are saved, the first sc
 1. Paste the client ID and the client secret, keep **sandbox** selected, and click **Save keys**.
 2. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
 3. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus, not **Save keys**). The rule that decides the entry is in [What it posts](#what-it-posts). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
-4. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
+4. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. A sandbox company has Intuit's test-company name, such as "Sandbox Company US …", so you can tell it isn't your real company. You can skip Part 3 unless you want to use a real company. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
 5. Click **Done** to quit. The app also quits after 30 minutes without use. Saved keys and accounts stay; only choices you have not saved are lost. Open it again to bring the page back.
 
-Intuit ends a connection that goes unused for about 100 days. Open the app now and then, or click **Reconnect** when it asks. Posted entries are not affected, and Reconnect means signing in again.
+Intuit ends a connection that goes unused for about 100 days. Open the app now and then, or click **Reconnect to QuickBooks** when it asks. Posted entries are not affected, and Reconnect means signing in again.
 
 Sandbox keys work right away, but they reach only Intuit's test company, never your real books. A real company needs production keys for your own app. Intuit releases those after you complete its free app assessment questionnaire. Production also needs a public HTTPS redirect address, which Part 3 covers. To change keys later, click **Change app keys** on the setup page.
 
@@ -299,7 +304,8 @@ python3 qbo_sole_close.py dry-run
 
 Compare the balances it prints with the sandbox's **Balance Sheet** as of last year's last
 day. If something looks off, `python3 qbo_sole_close.py dump-report` prints the raw report
-data to share with whoever is helping you.
+data to share with whoever is helping you. That output is your whole Balance Sheet, so share it only
+with someone you trust with your books.
 
 ### Step 6. Post for real (in the sandbox)
 
@@ -341,21 +347,21 @@ sandbox; Nagini proves them along with the rest of the rule.
 
 | When | Command | Why |
 | --- | --- | --- |
-| January 1 | `python3 qbo_sole_close.py close` | posts the close |
+| The first day of your new fiscal year (January 1 for a calendar year) | `python3 qbo_sole_close.py close` | posts the close |
 | Once a month | `python3 qbo_sole_close.py refresh` | Intuit disconnects an app that goes unused for 100 days, so a once-a-year job alone would be disconnected by January |
 
-The scheduled run never asks questions. If the accounts were never chosen, or one was
+The close uses the Balance Sheet as it stands when it runs, so finish your year-end adjustments
+first; a scheduled run on the first day may come before them. The scheduled run never asks questions. If the accounts were never chosen, or one was
 deleted, it stops, posts nothing, and says to run `setup`.
 
 The simplest place to run it is your own Mac, using macOS's built-in scheduler (launchd).
-The Mac has to be on or asleep (not shut down) at those times. Scheduling isn't set up
-yet; ask for it once the sandbox test looks right.
+The Mac has to be on or asleep (not shut down) at those times. Setting up the schedule is an option for the Terminal route that you do yourself; the Mac app schedules nothing, so with the app, open it after your fiscal year ends to post the close, and open it now and then so the connection doesn't lapse.
 
 ---
 
 ## Part 3: going live (production, advanced)
 
-This part has not been run on a real company yet.
+You only need this part to use a real company; sandbox testing doesn't need it. This part has not been run on a real company yet.
 
 - **Client ID and client secret:** the app's password-like keys from Intuit.
 - **Redirect URI:** the address Intuit sends you back to after you sign in.
@@ -448,7 +454,7 @@ prints the model's verdict for each, and the Python `accept` function must match
 **Where the proofs are checked:** on GitHub, by the workflow in `.github/workflows/ci.yml`,
 on every push. That workflow builds the Lean model, installs Java and Nagini 1.3.1, and runs
 the tests with `REQUIRE_LEAN_MODEL=1` and `REQUIRE_NAGINI=1`, which turn a missing tool into
-a failure instead of a skipped test. The Nagini step has not run on GitHub yet. Pacioli depends on Mathlib, which is several gigabytes,
+a failure instead of a skipped test. The Nagini step runs on every push too. Pacioli depends on Mathlib, which is several gigabytes,
 so the Lean build runs on GitHub's machines instead of yours. Locally, `python3 -m unittest -v`
 runs the Python tests and skips the Nagini check and the setup-page check when their tool is
 missing.
