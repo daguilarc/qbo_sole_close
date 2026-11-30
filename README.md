@@ -154,41 +154,35 @@ python3 qbo_sole_close.py dump-report  print the raw Balance Sheet data
 
 ---
 
-## Get it: the Mac app (no Terminal)
+## Getting the Mac app without Terminal
 
-qbo_sole_close is free, open-source software under the MIT License. Each company runs its own
-copy with its **own** Intuit app and keys; nothing is hosted, and the author holds no keys
-that you could use. Your keys, connection and log stay on your Mac.
+qbo_sole_close is free, open-source software under the MIT License. Each company uses its own Intuit app and its own keys. The author holds no production keys. Your keys, connection and log stay on your Mac.
 
-1. **Download** `QBO-Sole-Close-mac.zip` from the
-   [latest release](https://github.com/daguilarc/qbo_sole_close/releases/latest), open it,
-   and drag **QBO Sole Close** into your Applications folder. It runs on Apple-silicon and
-   Intel Macs.
-2. **First open.** The app is not signed by Apple, so macOS blocks it the first time.
-   Double-click it once, then open **System Settings → Privacy & Security**, scroll down, and
-   click **Open Anyway** next to QBO Sole Close. After that it opens normally.
-3. **Your own Intuit app.** At <https://developer.intuit.com>, create a free developer account
-   and an app with the QuickBooks Online Accounting scope. On the app's **Development**
-   settings, add the redirect URI `http://localhost:8080/callback`. Its **Keys &
-   credentials** page shows the client ID and client secret.
-4. **In QBO Sole Close** (it opens a page in your browser):
-   1. Paste your client ID and secret, keep **sandbox**, and click **Save keys**.
-   2. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
-   3. Choose your Owner's Draw and Paid-In Capital accounts, then **Preview** and **Save**.
-   4. Under **Close the year**, check the entry. To post it, tick the box and click
-      **Post close**. To undo, delete the `CLOSE-<year>` entry in QuickBooks.
-   5. Click **Done** to quit. The app also quits after 30 minutes without use; opening it
-      again brings the page back.
-5. **Keep it connected.** Intuit ends a connection that goes unused for about 100 days. Open
-   the app now and then, or click **Reconnect** when it asks.
+To install it:
 
-**Your real books need Intuit's approval of your own app.** Sandbox keys work right away. For
-a real company, your app needs **production** keys, which Intuit releases after you complete
-its free app assessment questionnaire, and a public HTTPS redirect address (see Part 3). The
-author does not hold production keys: every company gets its own.
+1. Download `QBO-Sole-Close-mac.zip` from the [latest release](https://github.com/daguilarc/qbo_sole_close/releases/latest). Open the zip and drag **QBO Sole Close** into your Applications folder. It runs on Apple-silicon and Intel Macs.
+2. Open it for the first time. The app is not signed by Apple, so macOS blocks it. Double-click it once. Then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to QBO Sole Close. After that it opens normally.
 
-The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. The rest of this
-README describes running the script from source in Terminal, which works the same way.
+Before the app can connect, create your own Intuit app:
+
+1. Go to <https://developer.intuit.com> and create a free developer account.
+2. Create an app with the QuickBooks Online Accounting scope.
+3. In the app's **Development** settings, add the redirect URI `http://localhost:8080/callback`.
+4. On the **Keys & credentials** page, copy the client ID and the client secret.
+
+The app opens the setup page in your browser. If no keys are saved, the first screen asks for them. Then:
+
+1. Paste the client ID and the client secret, keep **sandbox** selected, and click **Save keys**.
+2. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
+3. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and **Save**.
+4. Under **Close the year**, check the entry. To post it, tick the box and click **Post close**. To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
+5. Click **Done** to quit. The app also quits after 30 minutes without use. Open it again to bring the page back.
+
+Intuit ends a connection that goes unused for about 100 days. Open the app now and then, or click **Reconnect** when it asks.
+
+Sandbox keys work right away. A real company needs production keys for your own app. Intuit releases those after you complete its free app assessment questionnaire. Production also needs a public HTTPS redirect address, which Part 3 covers. To change keys later, click **Change app keys** on the setup page.
+
+The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. The rest of this README covers running the script from source in Terminal, which works the same way.
 
 ## Where you run it (from source)
 
