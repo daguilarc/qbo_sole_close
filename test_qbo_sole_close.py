@@ -180,6 +180,41 @@ class RunCloseOutputTests(unittest.TestCase):
             "Posted journal entry CLOSE-2025 (Id 99).\n", None, [("POST", "journalentry")]))
 
 
+FAKE_DISCOVERY = {"authorization_endpoint": "https://auth.example/authorize",
+                  "token_endpoint": "https://auth.example/token"}
+
+
+class DiscoveryTests(unittest.TestCase):
+    """OAuth addresses come from Intuit's discovery document, fetched once per run."""
+
+    def setUp(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        self.q, self.mock = q, mock
+        cache = mock.patch.dict(q._discovered, clear=True)
+        cache.start()
+        self.addCleanup(cache.stop)
+
+    def test_connect_url_uses_the_discovered_address_and_fetches_once(self):
+        import io
+        cfg = {"environment": "sandbox", "client_id": "id", "redirect_uri": "http://localhost:8080/callback"}
+        reply = lambda *a, **k: io.BytesIO(json.dumps(FAKE_DISCOVERY).encode())
+        with self.mock.patch.object(self.q.urllib.request, "urlopen", side_effect=reply) as urlopen:
+            first, second = self.q.connect_url(cfg, "s1"), self.q.connect_url(cfg, "s2")
+        self.assertTrue(first.startswith("https://auth.example/authorize?"), first)
+        self.assertTrue(second.startswith("https://auth.example/authorize?"), second)
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertEqual(urlopen.call_args[0][0], self.q.DISCOVERY_URL["sandbox"])
+
+    def test_unreachable_discovery_exits_with_message(self):
+        import urllib.error
+        with self.mock.patch.object(self.q.urllib.request, "urlopen",
+                                    side_effect=urllib.error.URLError("no route")):
+            with self.assertRaises(SystemExit) as ctx:
+                self.q.endpoints({"environment": "production"})
+        self.assertEqual(str(ctx.exception), "Could not reach Intuit (no route).")
+
+
 class SetupPageTests(unittest.TestCase):
     """Drives the setup page over a real socket, with fake QuickBooks data and temp files."""
     def setUp(self):
@@ -195,6 +230,9 @@ class SetupPageTests(unittest.TestCase):
             patcher = mock.patch.object(q, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        discovered = mock.patch.dict(q._discovered, {"sandbox": FAKE_DISCOVERY})
+        discovered.start()
+        self.addCleanup(discovered.stop)
         self.books = fake_books("5000", "-7000", "10000")
         self.read = lambda qbo: self.books
         cfg = json.loads(self.config.read_text())

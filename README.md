@@ -286,6 +286,8 @@ from Retained Earnings 5,000.00 (all net income), Owner's Draw −7,000.00 and P
 | `dry-run` with the draw at −3,000.00 | planned Dr Retained Earnings 3,000.00, Cr Owner's Draw 3,000.00, with no Paid-In Capital line |
 | `dry-run` with the draw at −16,000.00 | stopped with the insufficient-capital error and posted nothing |
 | setup page | connected, listed both equity accounts with their balances |
+| disconnect, then `dry-run` | revoking the connection through Intuit's revocation address made `dry-run` stop with "If the connection expired, run: python3 qbo_sole_close.py setup" |
+| reconnect | **Reconnect to QuickBooks** on the setup page signed in again; `dry-run` worked |
 
 The positive-draw reclassification and the "nothing to close" cases did not run in the
 sandbox; Nagini proves them along with the rest of the rule.

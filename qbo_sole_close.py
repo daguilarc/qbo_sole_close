@@ -66,8 +66,9 @@ HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
 TOKENS_PATH = HERE / "tokens.json"
 
-AUTHORIZE_URL = "https://appcenter.intuit.com/connect/oauth2"
-TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
+# Intuit's OAuth discovery documents list the current sign-in, token and revocation addresses.
+DISCOVERY_URL = {"sandbox": "https://developer.api.intuit.com/.well-known/openid_sandbox_configuration",
+                 "production": "https://developer.api.intuit.com/.well-known/openid_configuration"}
 API_BASE = {"sandbox": "https://sandbox-quickbooks.api.intuit.com",
             "production": "https://quickbooks.api.intuit.com"}
 MINOR_VERSION = "75"
@@ -164,11 +165,34 @@ def write_private(path, data):
     os.chmod(path, 0o600)
 
 
+def unreachable(e):
+    """The message for a network failure reaching Intuit."""
+    hint = ("\nThis Python has no root certificates. Run it with /usr/bin/python3, "
+            "or run 'Install Certificates.command' in your Python folder."
+            if "CERTIFICATE_VERIFY_FAILED" in str(e.reason) else "")
+    return f"Could not reach Intuit ({e.reason}).{hint}"
+
+
+_discovered = {}
+
+
+def endpoints(cfg):
+    """Intuit's discovery document for this environment, fetched once per run."""
+    env = cfg["environment"]
+    if env not in _discovered:
+        try:
+            with urllib.request.urlopen(DISCOVERY_URL[env], timeout=30) as resp:
+                _discovered[env] = json.load(resp)
+        except urllib.error.URLError as e:
+            sys.exit(unreachable(e))
+    return _discovered[env]
+
+
 def token_request(cfg, form):
     """POST to Intuit's token endpoint (authorization_code or refresh_token grant)."""
     basic = base64.b64encode(f"{cfg['client_id']}:{cfg['client_secret']}".encode()).decode()
     req = urllib.request.Request(
-        TOKEN_URL, data=urllib.parse.urlencode(form).encode(), method="POST",
+        endpoints(cfg)["token_endpoint"], data=urllib.parse.urlencode(form).encode(), method="POST",
         headers={"Authorization": f"Basic {basic}", "Accept": "application/json",
                  "Content-Type": "application/x-www-form-urlencoded"})
     try:
@@ -178,10 +202,7 @@ def token_request(cfg, form):
         sys.exit(f"Token request failed ({e.code}): {e.read().decode()}\n"
                  "If the connection expired, run:  python3 qbo_sole_close.py setup")
     except urllib.error.URLError as e:
-        hint = ("\nThis Python has no root certificates. Run it with /usr/bin/python3, "
-                "or run 'Install Certificates.command' in your Python folder."
-                if "CERTIFICATE_VERIFY_FAILED" in str(e.reason) else "")
-        sys.exit(f"Could not reach Intuit ({e.reason}).{hint}")
+        sys.exit(unreachable(e))
 
 
 def save_tokens(tok, realm_id):
@@ -342,7 +363,7 @@ def account_label(a):
 
 
 def connect_url(cfg, state):
-    return AUTHORIZE_URL + "?" + urllib.parse.urlencode({
+    return endpoints(cfg)["authorization_endpoint"] + "?" + urllib.parse.urlencode({
         "client_id": cfg["client_id"], "response_type": "code", "scope": SCOPE,
         "redirect_uri": cfg["redirect_uri"], "state": state})
 
