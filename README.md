@@ -9,7 +9,7 @@ posts comes from the proved code.
 Read more: the [write-up](essay.md) on how the proofs work, the [privacy policy](PRIVACY.md)
 and the [end-user license agreement](EULA.md).
 
-Read the sections that fit your work. Accountants who want the app read [What it posts](#what-it-posts), [What this changes in your books](#what-this-changes-in-your-books) and [Getting the Mac app without Terminal](#getting-the-mac-app-without-terminal). People using Terminal also read the Commands section and Parts 1–3. The sections on proofs, files and tests are for developers.
+Read the sections that fit your work. Accountants who want the app read [What it posts](#what-it-posts), [What this changes in your books](#what-this-changes-in-your-books) and [Getting the Mac app without Terminal](#getting-the-mac-app-without-terminal). People using Terminal also read the Commands section and Parts A–C. The sections on proofs, files and tests are for developers.
 
 ## What it posts
 
@@ -37,7 +37,7 @@ Read the table from top to bottom. The first row that matches decides the entry.
 
 A **credit (positive) Owner's Draw balance** means money was put into the business and recorded
 in Owner's Draw. The close moves that balance to Paid-In Capital. The setup page asks you to tick a box
-confirming this account choice (see Part 1, Step 3).
+confirming this account choice (see Part A, Step 3).
 
 Taking the shortfall from Paid-In Capital only after retained earnings is used up is this
 tool's rule, chosen by its author. It is a choice, not an accounting standard, so check with your
@@ -191,12 +191,12 @@ The app opens the setup page in your browser. If no keys are saved, the first sc
 1. Paste the client ID and the client secret, keep **sandbox** selected, and click **Save keys**.
 2. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
 3. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus, not **Save keys**). The rule that decides the entry is in [What it posts](#what-it-posts). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
-4. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. A sandbox company has Intuit's test-company name, such as "Sandbox Company US …", so you can tell it isn't your real company. You can skip Part 3 unless you want to use a real company. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
+4. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. A sandbox company has Intuit's test-company name, such as "Sandbox Company US …", so you can tell it isn't your real company. You can skip Part C unless you want to use a real company. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
 5. Click **Done** to quit. The app also quits after 30 minutes without use. Saved keys and accounts stay; only choices you have not saved are lost. Open it again to bring the page back.
 
 Intuit ends a connection that goes unused for about 100 days. Open the app now and then, or click **Reconnect to QuickBooks** when it asks. Posted entries are not affected, and Reconnect means signing in again.
 
-Sandbox keys work right away, but they reach only Intuit's test company, never your real books. A real company needs production keys for your own app. Intuit releases those after you complete its free app assessment questionnaire. Production also needs a public HTTPS redirect address, which Part 3 covers. To change keys later, click **Change app keys** on the setup page.
+Sandbox keys work right away, but they reach only Intuit's test company, never your real books. A real company needs production keys for your own app. Intuit releases those after you complete its free app assessment questionnaire. Production also needs a public HTTPS redirect address, which Part C covers. To change keys later, click **Change app keys** on the setup page.
 
 The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. That folder holds your keys, your QuickBooks connection and the error log, and only you can open it. The rest of this README covers running the script from source in Terminal, which works the same way.
 
@@ -208,7 +208,7 @@ already has Python 3, and the script uses only Python's built-in libraries.
 1. Get the folder. At the top of the [project page](https://github.com/daguilarc/qbo_sole_close),
    click the green **Code** button and choose **Download ZIP**. Unzip the file, rename the
    unzipped folder `qbo-closing-entry`, and move it to your home folder (in Finder, choose
-   **Go → Home**). Not the Desktop: macOS stops scheduled jobs (Part 2) from reading the
+   **Go → Home**). Not the Desktop: macOS stops scheduled jobs (Part B) from reading the
    Desktop, Documents and Downloads folders. (If you use git, run
    `git clone https://github.com/daguilarc/qbo_sole_close.git ~/qbo-closing-entry` instead.)
 2. Open the **Terminal** app (in **Applications → Utilities**), type the line below, and
@@ -223,11 +223,11 @@ already has Python 3, and the script uses only Python's built-in libraries.
    It should print `Python 3.x.x`.
 
 Every command below is typed in that Terminal window, from this folder. If you close
-Terminal, repeat step 2 first.
+Terminal, repeat step 2 above first.
 
 ---
 
-## Part 1: set up and test on the sandbox
+## Part A: set up and test on the sandbox
 
 **Before you start:** create your own free Intuit developer account at
 <https://developer.intuit.com>, and your own app there. Use your own `client_id` and
@@ -355,7 +355,7 @@ from Retained Earnings 5,000.00 (all net income), Owner's Draw −7,000.00 and P
 The positive-draw reclassification and the "nothing to close" cases did not run in the
 sandbox; Nagini proves them along with the rest of the rule.
 
-## Part 2: run it automatically (Terminal route)
+## Part B: run it automatically (Terminal route)
 
 Two jobs keep the close running without you:
 
@@ -372,7 +372,7 @@ the accounts were never chosen, or one was deleted, it stops, posts nothing, and
 
 These steps use macOS's built-in scheduler (launchd). The Mac has to be on or asleep, not
 shut down, at those times; a job missed while the Mac slept runs when it wakes. Finish
-Part 1 first, and keep the folder in your home folder (see [Where you run it](#where-you-run-it-from-source)).
+Part A first, and keep the folder in your home folder (see [Where you run it](#where-you-run-it-from-source)).
 
 ### Step 1. Schedule the yearly close
 
@@ -445,7 +445,7 @@ to post the close, and open it now and then so the connection doesn't lapse.
 
 ---
 
-## Part 3: going live (production, advanced)
+## Part C: going live (production, advanced)
 
 You only need this part to use a real company; sandbox testing doesn't need it. This part has not been run on a real company yet.
 
@@ -491,7 +491,7 @@ scheduling anything.
 | `PRIVACY.md`, `EULA.md` | privacy policy and end-user license agreement |
 | `essay.md` | the write-up: how the proofs and Pacioli work |
 | `_config.yml`, `_layouts/` | GitHub Pages site settings and page layout |
-| `scheduled.log` | what the scheduled jobs printed (Part 2; created on the first run; private) |
+| `scheduled.log` | what the scheduled jobs printed (Part B; created on the first run; private) |
 | `qbo_sole_close.log` | error messages with date and time, for troubleshooting (created on the first error; private) |
 | `app.py` | starts the Mac app (opens the setup page); PyInstaller bundles it with Python |
 | `LICENSE` | the MIT License |

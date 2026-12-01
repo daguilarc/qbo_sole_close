@@ -25,6 +25,14 @@ def as_tuples(lines):
     return [(l.role, l.posting, l.amount) for l in lines]
 
 
+
+def temp_dir(test):
+    """A temporary folder that is deleted when the test finishes."""
+    import tempfile
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    return Path(tmp.name)
+
 class PlanClosingEntryTests(unittest.TestCase):
     # Nagini proves the rule itself (plan_cents in closing_rule.py) for every input in
     # cents. These tests cover the edge Nagini does not see: converting amounts to cents
@@ -188,11 +196,10 @@ class ErrorReportingTests(unittest.TestCase):
     """Errors carry Intuit's transaction ID, go to a private log, and point to support."""
 
     def setUp(self):
-        import tempfile
         from unittest import mock
         import qbo_sole_close as q
         self.q, self.mock = q, mock
-        self.log = Path(tempfile.mkdtemp()) / "qbo_sole_close.log"
+        self.log = temp_dir(self) / "qbo_sole_close.log"
         patcher = mock.patch.object(q, "LOG_PATH", self.log)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -232,10 +239,9 @@ class LocalFilesTests(unittest.TestCase):
     """Where the files live, and how they are written."""
 
     def setUp(self):
-        import tempfile
         from unittest import mock
         import qbo_sole_close as q
-        self.q, self.mock, self.dir = q, mock, Path(tempfile.mkdtemp())
+        self.q, self.mock, self.dir = q, mock, temp_dir(self)
 
     def test_mac_app_keeps_its_files_in_application_support(self):
         with self.mock.patch.object(self.q.sys, "frozen", True, create=True), \
@@ -302,11 +308,11 @@ class DiscoveryTests(unittest.TestCase):
 class SetupPageTests(unittest.TestCase):
     """Drives the setup page over a real socket, with fake QuickBooks data and temp files."""
     def setUp(self):
-        import tempfile, threading
+        import threading
         from unittest import mock
         import qbo_sole_close as q
         self.q = q
-        self.dir = Path(tempfile.mkdtemp())
+        self.dir = temp_dir(self)
         self.config, self.tokens = self.dir / "config.json", self.dir / "tokens.json"
         self.config.write_text(json.dumps({"redirect_uri": "http://localhost:0/callback",
                                            "client_id": "id", "client_secret": "s3cret-value",
