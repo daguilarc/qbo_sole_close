@@ -34,7 +34,9 @@ states what R3, R4, R6, R7′, R8 and R9 say about one outcome; R13 and R14 prov
 an outcome meets `Spec` exactly when it is `plan`'s. `closing_rule.py`
 restates `Spec` as Nagini `Assert`s, and Nagini proves the Python rule
 `plan_cents` meets them for every input (`nagini closing_rule.py`, run by
-test_qbo_sole_close.py).
+test_qbo_sole_close.py). The setup page's account rule works the same way:
+`AcceptSpec` describes each verdict, S2 and S3 prove a verdict meets it exactly
+when it is `accept`'s, and Nagini proves the Python `accept_code` meets it.
 -/
 import Pacioli
 
@@ -286,5 +288,46 @@ theorem accept_ok_iff (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ) (dr
   rename_i d c
   by_cases h1 : d = c <;> by_cases h2 : d = re ∨ c = re <;>
     by_cases h3 : d ∉ equity ∨ c ∉ equity <;> cases confirmed <;> simp_all <;> tauto
+
+/-- What each setup-page verdict means, one clause per `Problem`. The last clause
+is S1. -/
+def AcceptSpec (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ) (drawBal : Int)
+    (confirmed : Bool) (p : Problem) : Prop :=
+  (p = .missing ↔ (draw = none ∨ cap = none)) ∧
+  (p = .same ↔ ∃ d c, draw = some d ∧ cap = some c ∧ d = c) ∧
+  (p = .retainedEarnings ↔ ∃ d c, draw = some d ∧ cap = some c ∧ d ≠ c ∧ (d = re ∨ c = re)) ∧
+  (p = .notEquity ↔ ∃ d c, draw = some d ∧ cap = some c ∧ d ≠ c ∧ d ≠ re ∧ c ≠ re ∧
+      (d ∉ equity ∨ c ∉ equity)) ∧
+  (p = .unconfirmedPositiveDraw ↔
+      separateAccounts draw cap equity re ∧ drawNeedsConfirmation drawBal ∧ confirmed = false) ∧
+  (p = .ok ↔
+      separateAccounts draw cap equity re ∧ (¬ drawNeedsConfirmation drawBal ∨ confirmed = true))
+
+/-- S2: the setup page's verdict meets `AcceptSpec`. -/
+theorem accept_meets_spec (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ) (drawBal : Int)
+    (confirmed : Bool) : AcceptSpec draw cap equity re drawBal confirmed
+      (accept draw cap equity re drawBal confirmed) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, accept_ok_iff draw cap equity re drawBal confirmed⟩ <;>
+  cases draw <;> cases cap <;> simp [accept, separateAccounts] <;>
+  rename_i d c <;>
+  by_cases h1 : d = c <;> by_cases h2 : d = re ∨ c = re <;>
+    by_cases h3 : d ∉ equity ∨ c ∉ equity <;>
+    by_cases h4 : drawNeedsConfirmation drawBal <;> cases confirmed <;>
+    simp_all [eq_comm] <;> tauto
+
+/-- S3: only the setup page's verdict meets it. With S2, a verdict meets
+`AcceptSpec` exactly when it is the one `accept` gives. -/
+theorem acceptSpec_unique (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ) (drawBal : Int)
+    (confirmed : Bool) (p : Problem) (h : AcceptSpec draw cap equity re drawBal confirmed p) :
+    p = accept draw cap equity re drawBal confirmed := by
+  obtain ⟨m1, s1, r1, n1, u1, o1⟩ := h
+  obtain ⟨m2, s2, r2, n2, u2, o2⟩ := accept_meets_spec draw cap equity re drawBal confirmed
+  cases p
+  · exact (o2.2 (o1.1 rfl)).symm
+  · exact (m2.2 (m1.1 rfl)).symm
+  · exact (s2.2 (s1.1 rfl)).symm
+  · exact (r2.2 (r1.1 rfl)).symm
+  · exact (n2.2 (n1.1 rfl)).symm
+  · exact (u2.2 (u1.1 rfl)).symm
 
 end QboSoleClose

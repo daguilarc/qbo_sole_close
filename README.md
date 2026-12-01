@@ -136,6 +136,9 @@ picks. Lean proves them by arithmetic on the three balances, without using Pacio
 - Each reclassification entry balances (R12) and leaves total equity unchanged (R11).
 - `plan`'s outcome meets `Spec`, the specification that gathers R3, R4, R6, R7′, R8 and R9
   into one statement (R13). Any outcome that meets `Spec` is the one `plan` gives (R14).
+- The setup page saves your two accounts only when they are different equity accounts,
+  neither is Retained Earnings, and any credit balance in Owner's Draw was confirmed (S1).
+  For every other choice it gives the matching reason (S2, S3).
 
 Human judgment sits in named definitions in the Lean file. Each has a comment that says who
 ruled it and when:
@@ -153,9 +156,9 @@ ruled it and when:
 Outside the proofs: the QuickBooks connection (sign-in, reading reports, posting entries);
 the conversion from decimal amounts to whole cents; and the journal lines that
 `plan_closing_entry` builds from the rule's answer. Unit tests cover the conversion and
-the lines. Nagini proves that `plan_cents` meets `Spec` for every input, but the hand copy
-of `Spec` into the Nagini `Assert`s is not checked by a tool. A test also checks the setup
-page's 2,400 choices against the model. That is testing, not proof.
+the lines. Nagini proves that the Python closing rule meets `Spec`, and that the setup
+page's account rule meets `AcceptSpec`, for every input. The one step no tool checks is
+the hand copy of those two Lean specifications into Nagini's `Assert`s.
 
 ## Commands
 
@@ -494,13 +497,11 @@ scheduling anything.
 | `app.py` | starts the Mac app (opens the setup page); PyInstaller bundles it with Python |
 | `LICENSE` | the MIT License |
 | `environment.yml` | conda environment for the verification tools (Python, Java, Nagini); not needed to run the close |
-| `closing_rule.py` | the closing rule over whole cents, with the Nagini assertions that restate `Spec` |
+| `closing_rule.py` | the closing rule and the setup page's account rule, with the Nagini assertions that restate `Spec` and `AcceptSpec` |
 | `config.example.json` | template for your `config.json` |
 | `config.json` | your app keys and chosen accounts (you create it; private) |
 | `tokens.json` | the saved QuickBooks connection (created when you connect on the setup page; private) |
 | `formal/QboSoleClose.lean` | formal model of the closing rule and the setup page's account rule, built on Pacioli (see below) |
-| `formal/SelectionCases.lean` | prints the model's answer for 2,400 setup-page choices |
-| `formal/selection_cases.jsonl` | those 2,400 choices |
 | `formal/lakefile.toml` | Lean build file; pins the Pacioli dependency |
 | `test_qbo_sole_close.py` | tests |
 | `.github/workflows/ci.yml` | checks the proofs and runs the tests on GitHub |
@@ -536,24 +537,32 @@ constructed unless debits equal credits. Machine-checked proofs show that:
     statement. `Spec` names the contribution judgment.
 15. R14: any outcome that meets `Spec` is the outcome `plan` gives, so `Spec` describes the
     rule exactly.
+16. S2: the setup page's verdict meets `AcceptSpec`, which says when each verdict applies
+    (accounts missing, the same account twice, Retained Earnings chosen, an account that
+    isn't equity, a positive draw not confirmed, or saved). Its last clause is S1.
+17. S3: any verdict that meets `AcceptSpec` is the one `accept` gives.
 
-**The Python rule, checked by Nagini.** `closing_rule.py` holds `plan_cents`, the closing
-rule over whole cents, and `closing_rule_spec`, which restates `Spec` as one Nagini `Assert`
-per clause. Nagini is a verifier for Python: it proves each `Assert` holds for `plan_cents`
-on every integer input. With R13 and R14, that shows `plan_cents` gives the same outcome as
-`plan` on every input. The one step no tool checks is the hand transcription of `Spec` into
-the `Assert`s.
+**The Python rules, checked by Nagini.** Nagini is a verifier for Python. `closing_rule.py`
+holds both rules the script runs, each with a function that restates its Lean
+specification as one Nagini `Assert` per clause:
 
-The setup page's 2,400 choices are checked by a test, not a proof: `formal/SelectionCases.lean`
-prints the model's verdict for each, and the Python `accept` function must match.
+- `plan_cents`, the closing rule over whole cents, and `closing_rule_spec`, which restates
+  `Spec`. With R13 and R14, Nagini's proof shows `plan_cents` gives the same outcome as
+  `plan` on every input.
+- `accept_code`, the setup page's account rule, and `account_rule_spec`, which restates
+  `AcceptSpec`. With S2 and S3, Nagini's proof shows `accept_code` gives the same verdict
+  as `accept` on every input. QuickBooks account Ids are text in Python and numbers in
+  Lean; the rule only compares them for equality, so that difference doesn't matter.
+
+The one step no tool checks is the hand transcription of each specification into the
+`Assert`s.
 
 **Where the proofs are checked:** on GitHub, by the workflow in `.github/workflows/ci.yml`,
 on every push. That workflow builds the Lean model, installs Java and Nagini 1.3.1, and runs
-the tests with `REQUIRE_LEAN_MODEL=1` and `REQUIRE_NAGINI=1`, which turn a missing tool into
-a failure instead of a skipped test. The Nagini step runs on every push too. Pacioli depends on Mathlib, which is several gigabytes,
-so the Lean build runs on GitHub's machines instead of yours. Locally, `python3 -m unittest -v`
-runs the Python tests and skips the Nagini check and the setup-page check when their tool is
-missing.
+the tests with `REQUIRE_NAGINI=1`, which turns a missing Nagini into a failure instead of
+a skipped test. Pacioli depends on Mathlib, which is several gigabytes, so the Lean build
+runs on GitHub's machines instead of yours. Locally, `python3 -m unittest -v` runs the
+Python tests and skips the Nagini check when Nagini is missing.
 
 To build the model locally anyway, install Lean with elan (its official installer; it reads
 `formal/lean-toolchain` and fetches Lean 4.32.0), then build. The build downloads Mathlib's
@@ -564,7 +573,6 @@ curl https://elan.lean-lang.org/elan-init.sh -sSf | sh
 cd formal
 lake exe cache get
 lake build
-lake exe selection-cases > selection_cases.jsonl
 ```
 
 To run the Nagini check yourself, create the verification environment from

@@ -60,10 +60,11 @@ except ImportError:
     import types
     _contracts = types.ModuleType("nagini_contracts.contracts")
     _contracts.Pure = lambda func: func
-    _contracts.Assert = _contracts.Implies = lambda *args: None
+    _contracts.Assert = _contracts.Implies = _contracts.Requires = lambda *args: None
+    _contracts.Acc = _contracts.list_pred = lambda *args: None
     sys.modules["nagini_contracts"] = types.ModuleType("nagini_contracts")
     sys.modules["nagini_contracts.contracts"] = _contracts
-from closing_rule import INSUFFICIENT, NOTHING, RECLASSIFY, plan_cents
+from closing_rule import INSUFFICIENT, NOTHING, RECLASSIFY, accept_code, plan_cents
 
 HERE = Path(__file__).resolve().parent
 
@@ -393,22 +394,19 @@ def chosen_account(books, cfg, role, label):
     return match[0]
 
 
+ACCEPT_VERDICTS = ("missing", "same", "retained_earnings", "not_equity",
+                   "unconfirmed_positive_draw", "ok")
+
+
 def accept(draw_id, capital_id, equity_ids, re_id, draw_balance, confirmed):
-    """Verdict on a setup-page selection; mirrors `accept` in formal/QboSoleClose.lean.
-    Judgments (ruled by the owner, 2026-11-15): the two accounts are separate equity
-    accounts other than Retained Earnings; a positive Owner's Draw balance, unusual for a
-    draw account, is confirmed so a wrong pick is caught."""
-    if draw_id is None or capital_id is None:
-        return "missing"
-    if draw_id == capital_id:
-        return "same"
-    if re_id in (draw_id, capital_id):
-        return "retained_earnings"
-    if draw_id not in equity_ids or capital_id not in equity_ids:
-        return "not_equity"
-    if draw_balance > 0 and not confirmed:
-        return "unconfirmed_positive_draw"
-    return "ok"
+    """Verdict on a setup-page selection: `accept_code` in closing_rule.py, which Nagini
+    proves meets `AcceptSpec` in formal/QboSoleClose.lean. Judgments (ruled by the
+    owner, 2026-11-15): the two accounts are separate equity accounts other than
+    Retained Earnings; a positive Owner's Draw balance, unusual for a draw account, is
+    confirmed so a wrong pick is caught. Only the sign of `draw_balance` (a Decimal here)
+    matters, as in the proof over whole cents."""
+    return ACCEPT_VERDICTS[accept_code(draw_id, capital_id, list(equity_ids), re_id,
+                                       draw_balance, bool(confirmed))]
 
 
 PROBLEM_MESSAGES = {

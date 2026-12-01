@@ -721,12 +721,24 @@ class SetupPageTests(unittest.TestCase):
         self.assertIn(f"Port {self.host.split(':')[1]} is in use", str(ctx.exception))
 
 
-FORMAL = HERE / "formal"
-SELECTION_CASES = FORMAL / "selection_cases.jsonl"
+class AcceptVerdictNamesTests(unittest.TestCase):
+    """Nagini proves accept_code; this checks the names the page maps its codes to."""
+
+    def test_each_verdict_name(self):
+        eq = ["1", "2", "3"]
+        cases = [((None, "2", eq, "4", 0, False), "missing"),
+                 (("1", "1", eq, "4", 0, False), "same"),
+                 (("4", "2", eq, "4", 0, False), "retained_earnings"),
+                 (("1", "5", eq, "4", 0, False), "not_equity"),
+                 (("1", "2", eq, "4", D("0.01"), False), "unconfirmed_positive_draw"),
+                 (("1", "2", eq, "4", D("0.01"), True), "ok"),
+                 (("1", "2", eq, "4", D("-5.00"), False), "ok")]
+        for args, want in cases:
+            self.assertEqual(accept(*args), want, args)
 
 
 class ClosingRuleVerifiedTests(unittest.TestCase):
-    """Nagini proves closing_rule.py meets the Lean specification `Spec`."""
+    """Nagini proves closing_rule.py meets the Lean specifications `Spec` and `AcceptSpec`."""
 
     def test_closing_rule_verifies_with_nagini(self):
         nagini = shutil.which("nagini") or shutil.which("nagini", path=str(HERE / ".venv-nagini" / "bin"))
@@ -740,29 +752,6 @@ class ClosingRuleVerifiedTests(unittest.TestCase):
         if "Verification" not in result.stdout and not os.environ.get("REQUIRE_NAGINI"):
             self.skipTest("Nagini could not run: " + (result.stderr.strip().splitlines() or ["?"])[-1])
         self.assertIn("Verification successful", result.stdout, result.stdout + result.stderr)
-
-
-class MatchesLeanModelTests(unittest.TestCase):
-    """The setup page's accept must agree with the proved Lean model on every grid case."""
-
-    def test_cases_file_is_current_with_model(self):
-        lake = shutil.which("lake") or shutil.which("lake", path=str(Path.home() / ".elan" / "bin"))
-        if lake is None or not (FORMAL / ".lake" / "packages" / "pacioli").exists():
-            if os.environ.get("REQUIRE_LEAN_MODEL"):
-                self.fail("Lean model not built, but REQUIRE_LEAN_MODEL is set")
-            self.skipTest("Lean model not built (run `lake build` in formal/); "
-                          "cannot confirm selection_cases.jsonl matches QboSoleClose.lean")
-        fresh = subprocess.run([lake, "exe", "selection-cases"], cwd=FORMAL,
-                               capture_output=True, text=True, check=True).stdout
-        self.assertEqual(fresh, SELECTION_CASES.read_text(),
-                         "Regenerate with `lake exe selection-cases > selection_cases.jsonl` in formal/")
-
-    def test_python_accept_matches_model(self):
-        rows = [json.loads(line) for line in SELECTION_CASES.read_text().splitlines()]
-        self.assertEqual(len(rows), 2400)
-        for r in rows:
-            got = accept(r["draw"], r["capital"], r["equity"], r["re"], r["draw_balance"], r["confirmed"])
-            self.assertEqual(got, r["result"], r)
 
 
 if __name__ == "__main__":
