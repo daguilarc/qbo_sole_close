@@ -1,7 +1,10 @@
 # QuickBooks Online: Owner's Draw year-end close
 
 Once a year, `qbo_sole_close.py` closes a sole proprietor's **Owner's Draw** account in
-QuickBooks Online. The closing rule it applies is in `closing_rule.py`, which Nagini verifies.
+QuickBooks Online. The rule that decides the entry sits in its own small file,
+`closing_rule.py`, because Nagini, the tool that proves Python code correct, can only read
+short, plainly typed code. The script imports the rule from that file, so every entry it
+posts comes from the proved code.
 
 Read more: the [write-up](essay.md) on how the proofs work, the [privacy policy](PRIVACY.md)
 and the [end-user license agreement](EULA.md).
@@ -43,8 +46,7 @@ accountant that it fits your books.
 The entry is dated the **first day of the new fiscal year** and gets the journal number
 `CLOSE-<year>`. It uses the fiscal year start month set in your QuickBooks company settings, so a fiscal year that isn't the calendar year works too. For a fiscal year that ends December 31, 2025, the entry is dated January 1,
 2026 and numbered `CLOSE-2025`. If you run it again for the same year, it sees
-that entry and stops instead of posting it again. The setup page also posts one entry at a
-time. Don't post from the Mac app and from Terminal at the same time.
+that entry and stops instead of posting it again.
 
 Balance amounts are whole cents. An amount with sub-cent precision (more than two
 decimal places) raises an error instead of being rounded — the closing rule and its
@@ -90,12 +92,12 @@ purpose, so the method is easy to see.
 ```mermaid
 flowchart TD
     A[Read the year-end Balance Sheet] --> B{Owner's Draw has a credit balance?}
-    B -- yes --> R[Plan: reclassify that balance to Paid-In Capital]
+    B -- yes --> R[Reclassify that balance to Paid-In Capital]
     B -- no --> C{Owner's Draw is a withdrawal and Retained Earnings is above zero?}
-    C -- no --> N[Plan: nothing]
+    C -- no --> N[Nothing to close]
     C -- yes --> D{Draw more than Retained Earnings, and the rest more than Paid-In Capital?}
     D -- yes --> E[Error: post nothing]
-    D -- no --> F[Plan: closing entry]
+    D -- no --> F[Closing entry]
     R --> G{CLOSE-year already posted?}
     F --> G
     G -- yes --> S[Stop: post nothing]
@@ -104,16 +106,23 @@ flowchart TD
 
 ### What the proofs add
 
-A program checks the rule on every possible set of balances, not just the cases a person tries.
+Formal verification means proving with mathematics that a rule does what it should for
+every possible input, instead of testing some inputs and hoping the rest behave. Here the
+rule is written in Lean, a programming language for proofs: each claim about the rule is a
+theorem, and Lean accepts the file only if every step of every proof checks. Nagini does the
+same for the Python copy of the rule that the script runs.
 
-The library the model is built on, Pacioli, guarantees two things for any entry built with
+The Lean library the model is built on, [Pacioli](https://github.com/agpalindrome/pacioli), guarantees two things for any entry built with
 it. Every entry balances: debits equal credits. And an entry that touches no asset account
 leaves total claims on the business (liabilities plus equity) unchanged. Add this
 repository's judgment that all three accounts are equity, and that means total equity is
 unchanged. Those guarantees do not show that the amounts are right. An entry can balance
 and still take the wrong amount from the wrong account.
 
-This repository's own theorems cover the amounts:
+Pacioli knows nothing about this rule. It supplies the form of a journal entry and the two
+guarantees above, which theorems R1, R2, R11 and R12 apply to this tool's two kinds of
+entry. The other theorems are this repository's own and are about the amounts the rule
+picks. Lean proves them by arithmetic on the three balances, without using Pacioli:
 
 - The close credits Owner's Draw with the full draw, so the account ends at zero (R3).
 - The close takes from Retained Earnings first and never takes it below zero (R4, R6).
@@ -138,7 +147,9 @@ ruled it and when:
   contributions (ruled 2026-11-15). R7′, R9 and R10 state it as a condition. R3 to R6 and
   R8 depend on it through the rule itself, without stating it. The specification `Spec` (R13, R14) names it.
 - `separateAccounts` and `drawNeedsConfirmation` are the setup page's account rules (ruled
-  2026-11-15). S1 uses them.
+  2026-11-15). They are used by S1, the theorem that the setup page saves your account
+  choices only when the two accounts are different equity accounts, neither is Retained
+  Earnings, and any positive Owner's Draw balance has been confirmed.
 
 Outside the proofs: the QuickBooks connection (sign-in, reading reports, posting entries);
 the conversion from decimal amounts to whole cents; and the journal lines that
@@ -194,24 +205,25 @@ The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. That
 This is a script you run from the **Terminal** app on a Mac. Nothing needs installing: macOS
 already has Python 3, and the script uses only Python's built-in libraries.
 
-1. Open **Terminal**: press ⌘-Space, type `Terminal`, and press Return.
-2. Get the folder. In your browser, open <https://github.com/daguilarc/qbo_sole_close>,
-   click the green **Code** button, and choose **Download ZIP**. Unzip the file, then move
-   the unzipped folder to your Desktop and rename it `qbo-closing-entry`. (If you use git,
-   type `cd ~/Desktop` and press Return, then run
-   `git clone https://github.com/daguilarc/qbo_sole_close.git qbo-closing-entry` instead.)
-3. Go to this folder. Type the line below and press Return:
+1. Get the folder. At the top of the [project page](https://github.com/daguilarc/qbo_sole_close),
+   click the green **Code** button and choose **Download ZIP**. Unzip the file, rename the
+   unzipped folder `qbo-closing-entry`, and move it to your home folder (in Finder, choose
+   **Go → Home**). Not the Desktop: macOS stops scheduled jobs (Part 2) from reading the
+   Desktop, Documents and Downloads folders. (If you use git, run
+   `git clone https://github.com/daguilarc/qbo_sole_close.git ~/qbo-closing-entry` instead.)
+2. Open the **Terminal** app (in **Applications → Utilities**), type the line below, and
+   press Return to go to the folder:
    ```
-   cd ~/Desktop/qbo-closing-entry
+   cd ~/qbo-closing-entry
    ```
-4. Check that Python is there:
+3. Check that Python is there:
    ```
    python3 --version
    ```
    It should print `Python 3.x.x`.
 
 Every command below is typed in that Terminal window, from this folder. If you close
-Terminal, repeat step 3 first.
+Terminal, repeat step 2 first.
 
 ---
 
@@ -343,19 +355,93 @@ from Retained Earnings 5,000.00 (all net income), Owner's Draw −7,000.00 and P
 The positive-draw reclassification and the "nothing to close" cases did not run in the
 sandbox; Nagini proves them along with the rest of the rule.
 
-## Part 2: run it automatically
+## Part 2: run it automatically (Terminal route)
+
+Two jobs keep the close running without you:
 
 | When | Command | Why |
 | --- | --- | --- |
-| The first day of your new fiscal year (January 1 for a calendar year) | `python3 qbo_sole_close.py close` | posts the close |
-| Once a month | `python3 qbo_sole_close.py refresh` | Intuit disconnects an app that goes unused for 100 days, so a once-a-year job alone would be disconnected by January |
+| Once a year, in the new fiscal year, after your year-end adjustments are done | `python3 qbo_sole_close.py close` | posts the close |
+| Once a month | `python3 qbo_sole_close.py refresh` | Intuit disconnects an app that goes unused for 100 days, so a once-a-year job alone would be disconnected by the next close |
 
-The close uses the Balance Sheet as it stands when it runs, so finish your year-end adjustments
-first; a scheduled run on the first day may come before them. The scheduled run never asks questions. If the accounts were never chosen, or one was
-deleted, it stops, posts nothing, and says to run `setup`.
+`close` always closes the most recent fiscal year that has ended, so it can run any day of
+the new year. It uses the Balance Sheet as it stands when it runs, so schedule it for a day
+after you usually finish your year-end adjustments. A scheduled run never asks questions. If
+the accounts were never chosen, or one was deleted, it stops, posts nothing, and says to run
+`setup`.
 
-The simplest place to run it is your own Mac, using macOS's built-in scheduler (launchd).
-The Mac has to be on or asleep (not shut down) at those times. Setting up the schedule is an option for the Terminal route that you do yourself; the Mac app schedules nothing, so with the app, open it after your fiscal year ends to post the close, and open it now and then so the connection doesn't lapse.
+These steps use macOS's built-in scheduler (launchd). The Mac has to be on or asleep, not
+shut down, at those times; a job missed while the Mac slept runs when it wakes. Finish
+Part 1 first, and keep the folder in your home folder (see [Where you run it](#where-you-run-it-from-source)).
+
+### Step 1. Schedule the yearly close
+
+Copy all of the lines below into Terminal and press Return. This example runs on January 15
+at 9:00. For another date, change the numbers after `Month` and `Day` before pressing Return.
+
+```
+mkdir -p ~/Library/LaunchAgents
+cat > ~/Library/LaunchAgents/qbo-sole-close.close.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>qbo-sole-close.close</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/python3</string>
+    <string>$HOME/qbo-closing-entry/qbo_sole_close.py</string>
+    <string>close</string>
+  </array>
+  <key>StartCalendarInterval</key><dict>
+    <key>Month</key><integer>1</integer>
+    <key>Day</key><integer>15</integer>
+    <key>Hour</key><integer>9</integer>
+  </dict>
+  <key>StandardOutPath</key><string>$HOME/qbo-closing-entry/scheduled.log</string>
+  <key>StandardErrorPath</key><string>$HOME/qbo-closing-entry/scheduled.log</string>
+</dict></plist>
+EOF
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/qbo-sole-close.close.plist
+```
+
+### Step 2. Schedule the monthly refresh
+
+Same as Step 1, for the first day of every month at 9:00:
+
+```
+cat > ~/Library/LaunchAgents/qbo-sole-close.refresh.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>qbo-sole-close.refresh</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/python3</string>
+    <string>$HOME/qbo-closing-entry/qbo_sole_close.py</string>
+    <string>refresh</string>
+  </array>
+  <key>StartCalendarInterval</key><dict>
+    <key>Day</key><integer>1</integer>
+    <key>Hour</key><integer>9</integer>
+  </dict>
+  <key>StandardOutPath</key><string>$HOME/qbo-closing-entry/scheduled.log</string>
+  <key>StandardErrorPath</key><string>$HOME/qbo-closing-entry/scheduled.log</string>
+</dict></plist>
+EOF
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/qbo-sole-close.refresh.plist
+```
+
+### Step 3. Check the jobs
+
+```
+launchctl list | grep qbo-sole-close
+```
+
+It should print two lines, one per job. After a job runs, `scheduled.log` in the folder
+shows what it printed. To stop a job, run
+`launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/qbo-sole-close.close.plist` (or
+`.refresh.plist`) and delete that file.
+
+The Mac app does not schedule anything. With the app, open it after your fiscal year ends
+to post the close, and open it now and then so the connection doesn't lapse.
 
 ---
 
@@ -367,22 +453,33 @@ You only need this part to use a real company; sandbox testing doesn't need it. 
 - **Redirect URI:** the address Intuit sends you back to after you sign in.
 - **Tunnel:** a service, such as ngrok, that gives your Mac a temporary public web address.
 
-1. In the developer portal, complete your own app's **production** settings and the **app
-   assessment** questionnaire to get production keys. Each company does this for its own
-   app; the author holds no production keys.
-2. Production rejects `http://localhost` redirect addresses; it needs a public **HTTPS**
-   one, but only for the one-time connect step. Start a tunnel such as ngrok to port 8080
-   (`ngrok http 8080`), and register `https://<id>.ngrok-free.app/callback` as the app's
-   production redirect URI. The setup page keeps running on your Mac at
-   `http://localhost:8080/`; through the tunnel it answers only Intuit's sign-in return,
-   nothing else. Don't use ngrok's `--host-header=rewrite` option: it would make tunnel
-   requests look local. After connecting, the saved connection works without the tunnel.
-3. On the setup page, click **Change app keys**: paste the production client ID and secret,
-   choose **production**, and enter the `https://…/callback` address. (From source, the same
-   values go in `config.json`; `"local_port"` sets a port other than 8080.) New keys end the
-   old connection, so you connect again.
-4. Connect the real company, choose its accounts, and check the entry before posting or
-   scheduling anything.
+### Step 1. Get production keys
+
+In the developer portal, complete your own app's **production** settings and the **app
+assessment** questionnaire to get production keys. Each company does this for its own
+app; the author holds no production keys.
+
+### Step 2. Give Intuit a public return address
+
+Production rejects `http://localhost` redirect addresses; it needs a public **HTTPS**
+one, but only for the one-time connect step. Start a tunnel such as ngrok to port 8080
+(`ngrok http 8080`), and register `https://<id>.ngrok-free.app/callback` as the app's
+production redirect URI. The setup page keeps running on your Mac at
+`http://localhost:8080/`; through the tunnel it answers only Intuit's sign-in return,
+nothing else. Don't use ngrok's `--host-header=rewrite` option: it would make tunnel
+requests look local. After connecting, the saved connection works without the tunnel.
+
+### Step 3. Enter the production keys
+
+On the setup page, click **Change app keys**: paste the production client ID and secret,
+choose **production**, and enter the `https://…/callback` address. (From source, the same
+values go in `config.json`; `"local_port"` sets a port other than 8080.) New keys end the
+old connection, so you connect again.
+
+### Step 4. Connect the real company
+
+Connect the real company, choose its accounts, and check the entry before posting or
+scheduling anything.
 
 ---
 
@@ -394,6 +491,7 @@ You only need this part to use a real company; sandbox testing doesn't need it. 
 | `PRIVACY.md`, `EULA.md` | privacy policy and end-user license agreement |
 | `essay.md` | the write-up: how the proofs and Pacioli work |
 | `_config.yml`, `_layouts/` | GitHub Pages site settings and page layout |
+| `scheduled.log` | what the scheduled jobs printed (Part 2; created on the first run; private) |
 | `qbo_sole_close.log` | error messages with date and time, for troubleshooting (created on the first error; private) |
 | `app.py` | starts the Mac app (opens the setup page); PyInstaller bundles it with Python |
 | `LICENSE` | the MIT License |

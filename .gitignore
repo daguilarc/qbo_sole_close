@@ -12,3 +12,4 @@ qbo_sole_close.log
 build/
 dist/
 *.spec
+scheduled.log
