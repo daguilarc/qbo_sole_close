@@ -6,8 +6,7 @@ QuickBooks Online. The rule that decides the entry sits in its own small file,
 short, plainly typed code. The script imports the rule from that file, so every entry it
 posts comes from the proved code.
 
-Read more: the [write-up](essay.md) on how the proofs work, the [privacy policy](PRIVACY.md)
-and the [end-user license agreement](EULA.md).
+Read more: the [privacy policy](PRIVACY.md) and the [end-user license agreement](EULA.md).
 
 Read the sections that fit your work. Accountants who want the app read [What it posts](#what-it-posts), [What this changes in your books](#what-this-changes-in-your-books) and [Getting the Mac app without Terminal](#getting-the-mac-app-without-terminal). People using Terminal also read the Commands section and Parts A–C. The sections on proofs, files and tests are for developers.
 
@@ -489,7 +488,6 @@ scheduling anything.
 | --- | --- |
 | `qbo_sole_close.py` | the app |
 | `PRIVACY.md`, `EULA.md` | privacy policy and end-user license agreement |
-| `essay.md` | the write-up: how the proofs and Pacioli work |
 | `_config.yml`, `_layouts/` | GitHub Pages site settings and page layout |
 | `scheduled.log` | what the scheduled jobs printed (Part B; created on the first run; private) |
 | `qbo_sole_close.log` | error messages with date and time, for troubleshooting (created on the first error; private) |
