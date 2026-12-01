@@ -78,10 +78,7 @@ def closingTxn (fromRE fromCap : ℕ) : Transaction Acct Unit ℕ Unit :=
 
 /-- Judgment: a credit balance in Owner's Draw is owner contributions and is
 closed to Paid-In Capital. Ruled by the owner of this repo, 2026-11-15. -/
-def positiveDrawIsContribution (draw : Int) : Prop := draw > 0
-
-instance (draw : Int) : Decidable (positiveDrawIsContribution draw) :=
-  inferInstanceAs (Decidable (draw > 0))
+abbrev positiveDrawIsContribution (draw : Int) : Prop := draw > 0
 
 /-- The reclassification entry: Dr Owner's Draw `a`, Cr Paid-In Capital `a`. -/
 def reclassEntries (a : ℕ) : List E :=
@@ -257,10 +254,7 @@ def separateAccounts (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ) : Pr
 confirmed before it is saved, since a positive balance is unusual for a draw
 account and suggests the wrong account was picked. Ruled by the owner of this
 repo, 2026-11-15. -/
-def drawNeedsConfirmation (bal : Int) : Prop := bal > 0
-
-instance (bal : Int) : Decidable (drawNeedsConfirmation bal) :=
-  inferInstanceAs (Decidable (bal > 0))
+abbrev drawNeedsConfirmation (bal : Int) : Prop := bal > 0
 
 inductive Problem where
   | ok | missing | same | retainedEarnings | notEquity | unconfirmedPositiveDraw
@@ -308,12 +302,8 @@ theorem accept_meets_spec (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ)
     (confirmed : Bool) : AcceptSpec draw cap equity re drawBal confirmed
       (accept draw cap equity re drawBal confirmed) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, accept_ok_iff draw cap equity re drawBal confirmed⟩ <;>
-  cases draw <;> cases cap <;> simp [accept, separateAccounts] <;>
-  rename_i d c <;>
-  by_cases h1 : d = c <;> by_cases h2 : d = re ∨ c = re <;>
-    by_cases h3 : d ∉ equity ∨ c ∉ equity <;>
-    by_cases h4 : drawNeedsConfirmation drawBal <;> cases confirmed <;>
-    simp_all [eq_comm] <;> tauto
+  cases draw <;> cases cap <;> simp only [accept] <;> (try split_ifs) <;>
+    simp_all [separateAccounts] <;> tauto
 
 /-- S3: only the setup page's verdict meets it. With S2, a verdict meets
 `AcceptSpec` exactly when it is the one `accept` gives. -/
