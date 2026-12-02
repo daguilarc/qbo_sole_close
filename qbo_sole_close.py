@@ -64,7 +64,8 @@ except ImportError:
     _contracts.Acc = _contracts.list_pred = lambda *args: None
     sys.modules["nagini_contracts"] = types.ModuleType("nagini_contracts")
     sys.modules["nagini_contracts.contracts"] = _contracts
-from closing_rule import INSUFFICIENT, NOTHING, RECLASSIFY, accept_code, plan_cents
+from closing_rule import (CREDIT, INSUFFICIENT, NOTHING, OWNERS_DRAW_ACCT, PAID_IN_CAPITAL_ACCT,
+                          RETAINED_EARNINGS_ACCT, accept_code, entry_count, entry_line, plan_cents)
 
 HERE = Path(__file__).resolve().parent
 
@@ -140,15 +141,17 @@ def dollars(n):
     return Decimal(n).scaleb(-2)
 
 
+ROLES = {RETAINED_EARNINGS_ACCT: "retained_earnings", PAID_IN_CAPITAL_ACCT: "paid_in_capital",
+         OWNERS_DRAW_ACCT: "owners_draw"}
+
+
 def plan_closing_entry(retained_earnings, owners_draw, paid_in_capital):
     """Return the journal-entry lines, or None when there is nothing to post."""
     re_ = to_cents(retained_earnings)
     owners = to_cents(owners_draw)
     capital = to_cents(paid_in_capital)
-    kind, a, b = plan_cents(cents(re_), cents(owners), cents(capital))
-    if kind == RECLASSIFY:
-        return [EntryLine("owners_draw", "Debit", dollars(a)),
-                EntryLine("paid_in_capital", "Credit", dollars(a))]
+    re_cents, draw_cents, cap_cents = cents(re_), cents(owners), cents(capital)
+    kind = plan_cents(re_cents, draw_cents, cap_cents)[0]
     if kind == NOTHING:
         return None
     if kind == INSUFFICIENT:
@@ -157,11 +160,9 @@ def plan_closing_entry(retained_earnings, owners_draw, paid_in_capital):
             f"The Owner's Draw account ({draw}) exceeds available capital "
             f"(retained earnings {re_} + paid-in capital {capital}). "
             "Please check account settings and previous year-end closings.")
-    lines = [EntryLine("retained_earnings", "Debit", dollars(a))]
-    if b:
-        lines.append(EntryLine("paid_in_capital", "Debit", dollars(b)))
-    lines.append(EntryLine("owners_draw", "Credit", dollars(a + b)))
-    return lines
+    return [EntryLine(ROLES[account], "Credit" if side == CREDIT else "Debit", dollars(amount))
+            for account, side, amount in (entry_line(re_cents, draw_cents, cap_cents, i)
+                                          for i in range(entry_count(re_cents, draw_cents, cap_cents)))]
 
 
 # ---------------------------------------------------------------- QuickBooks connection

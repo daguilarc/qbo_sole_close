@@ -163,10 +163,11 @@ Human judgment is required for several definitions in the Lean file:
 
 There are several important parts that the proofs do not cover: the QuickBooks connection
 (sign-in, reading reports, posting entries); the conversion from the Balance Sheet's decimal
-amounts to whole cents; and the journal lines that `plan_closing_entry` builds from the
-rule's answer. The conversion sits outside the proofs because it uses Python's exact-decimal
-numbers, which Nagini cannot read. The journal lines could be proved, but they are built in
-`qbo_sole_close.py`, outside the file Nagini checks. Unit tests cover both instead. Nagini proves that the Python closing
+amounts to whole cents, which uses Python's exact-decimal numbers that Nagini cannot read;
+and the last step of each journal line, where the proved account and side numbers become
+QuickBooks account names and "Debit" or "Credit". Unit tests cover those. Nagini proves the
+journal lines themselves: each line's account, side and amount in cents is the Lean entry for
+the rule's answer, and debits equal credits. Nagini also proves that the Python closing
 rule meets `Spec`, and that the setup page's account rule meets `AcceptSpec`, for every
 input. The one step no tool checks is the hand copy of those two Lean specifications into
 Nagini's `Assert`s.
@@ -498,7 +499,7 @@ scheduling anything.
 | `app.py` | starts the Mac app (opens the setup page); PyInstaller bundles it with Python |
 | `LICENSE` | the MIT License |
 | `environment.yml` | conda environment for the verification tools (Python, Java, Nagini); not needed to run the close |
-| `closing_rule.py` | the closing rule and the setup page's account rule, with the Nagini assertions that restate `Spec` and `AcceptSpec` |
+| `closing_rule.py` | the closing rule, its journal lines and the setup page's account rule, with the Nagini assertions that restate `Spec`, the Lean entries and `AcceptSpec` |
 | `config.example.json` | template for your `config.json` |
 | `config.json` | your app keys and chosen accounts (you create it; private) |
 | `tokens.json` | the saved QuickBooks connection (created when you connect on the setup page; private) |
@@ -552,6 +553,11 @@ specification as one Nagini `Assert` per clause:
   `Spec` one Assert per Lean condition, plus four Asserts for the Python tuple that
   stores an outcome (Lean's `Outcome` type needs none). With R13 and R14, Nagini's proof shows `plan_cents` gives the same outcome as
   `plan` on every input.
+- `entry_count` and `entry_line`, the journal lines for that outcome as whole numbers
+  (account, debit or credit, cents), and `entry_lines_spec`, which restates the Lean
+  entries `closingEntries` and `reclassEntries` and checks that debits equal credits.
+  `qbo_sole_close.py` posts only these lines, turning the account and side numbers into
+  QuickBooks names; unit tests cover that last step.
 - `accept_code`, the setup page's account rule, and `account_rule_spec`, which restates
   `AcceptSpec`. With S2 and S3, Nagini's proof shows `accept_code` gives the same verdict
   as `accept` on every input. QuickBooks account Ids are text in Python and numbers in

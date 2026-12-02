@@ -13,6 +13,11 @@ Draw is negative when the owner withdrew cash). Outcomes are (kind, a, b):
 RECLASSIFY a; POST a b, with a from Retained Earnings and b from Paid-In
 Capital; NOTHING and INSUFFICIENT carry (0, 0).
 
+The journal lines of an outcome are `entry_count` lines, `entry_line(.., i)` for
+i = 0, 1, ... Each line is (account, side, cents). `entry_lines_spec` restates the Lean
+entries `closingEntries` and `reclassEntries` and the balance of a `Transaction`;
+Nagini proves `entry_count` and `entry_line` meet it for every input.
+
 Account rule inputs are QuickBooks account Ids, compared only for equality
 (Lean models them as numbers); None means not chosen.
 """
@@ -65,6 +70,81 @@ def closing_rule_spec(re: int, draw: int, cap: int) -> None:
     Assert(Implies(o[0] == POST, re - o[1] >= 0))                           # re_stays_nonneg (R4)
     Assert(Implies(o[0] == POST, Implies(o[2] > 0, cap - o[2] >= 0)))       # capital_stays_nonneg (R5)
     Assert(Implies(o[0] == POST, Implies(o[2] > 0, o[1] == re)))            # re_used_first (R6)
+
+
+# The Lean `Acct` constructors and Pacioli's `EntryType` (debit, credit) as numbers.
+# qbo_sole_close.py turns them back into QuickBooks names (ROLES, "Debit"/"Credit").
+RETAINED_EARNINGS_ACCT = 0   # Acct.retainedEarnings
+PAID_IN_CAPITAL_ACCT = 1     # Acct.paidInCapital
+OWNERS_DRAW_ACCT = 2         # Acct.ownersDraw
+DEBIT = 0                    # EntryType.debit
+CREDIT = 1                   # EntryType.credit
+
+
+@Pure
+def entry_count(re: int, draw: int, cap: int) -> int:
+    """How many journal lines the outcome posts: none for NOTHING and INSUFFICIENT, two for
+    RECLASSIFY, three for POST. Lean's `closingEntries` always has a Paid-In Capital line;
+    `qbo_sole_close.py` omits it when `fromCap = 0` and this keeps that."""
+    if plan_cents(re, draw, cap)[0] == RECLASSIFY:
+        return 2
+    if plan_cents(re, draw, cap)[0] == POST:
+        if plan_cents(re, draw, cap)[2] > 0:
+            return 3
+        return 2
+    return 0
+
+
+@Pure
+def entry_line(re: int, draw: int, cap: int, i: int) -> Tuple[int, int, int]:
+    """Journal line i (account, side, cents) of the outcome `plan_cents(re, draw, cap)`."""
+    if plan_cents(re, draw, cap)[0] == RECLASSIFY:
+        if i == 0:
+            return (OWNERS_DRAW_ACCT, DEBIT, plan_cents(re, draw, cap)[1])
+        return (PAID_IN_CAPITAL_ACCT, CREDIT, plan_cents(re, draw, cap)[1])
+    if i == 0:
+        return (RETAINED_EARNINGS_ACCT, DEBIT, plan_cents(re, draw, cap)[1])
+    if i == 1 and plan_cents(re, draw, cap)[2] > 0:
+        return (PAID_IN_CAPITAL_ACCT, DEBIT, plan_cents(re, draw, cap)[2])
+    return (OWNERS_DRAW_ACCT, CREDIT, plan_cents(re, draw, cap)[1] + plan_cents(re, draw, cap)[2])
+
+
+@Pure
+def side_cents(re: int, draw: int, cap: int, side: int, i: int) -> int:
+    """Cents of line i if it exists and is on `side`, else 0."""
+    if i < entry_count(re, draw, cap):
+        if entry_line(re, draw, cap, i)[1] == side:
+            return entry_line(re, draw, cap, i)[2]
+    return 0
+
+
+def entry_lines_spec(re: int, draw: int, cap: int) -> None:
+    """Checked by Nagini only; never called. Restates the Lean entries for the outcome
+    `o = plan_cents(...)`, and `Transaction`'s proof that debits equal credits."""
+    o = plan_cents(re, draw, cap)
+    n = entry_count(re, draw, cap)
+    Assert(Implies(o[0] == NOTHING or o[0] == INSUFFICIENT, n == 0))
+    # `reclassEntries a`: Dr Owner's Draw a, Cr Paid-In Capital a
+    Assert(Implies(o[0] == RECLASSIFY, n == 2
+                   and entry_line(re, draw, cap, 0) == (OWNERS_DRAW_ACCT, DEBIT, o[1])
+                   and entry_line(re, draw, cap, 1) == (PAID_IN_CAPITAL_ACCT, CREDIT, o[1])))
+    # `closingEntries fromRE fromCap` without its zero Paid-In Capital line:
+    # Dr Retained Earnings fromRE, Cr Owner's Draw fromRE + fromCap
+    Assert(Implies(o[0] == POST and o[2] == 0, n == 2
+                   and entry_line(re, draw, cap, 0) == (RETAINED_EARNINGS_ACCT, DEBIT, o[1])
+                   and entry_line(re, draw, cap, 1) == (OWNERS_DRAW_ACCT, CREDIT, o[1] + o[2])))
+    # `closingEntries fromRE fromCap`: Dr Retained Earnings fromRE, Dr Paid-In Capital fromCap,
+    # Cr Owner's Draw fromRE + fromCap
+    Assert(Implies(o[0] == POST and o[2] > 0, n == 3
+                   and entry_line(re, draw, cap, 0) == (RETAINED_EARNINGS_ACCT, DEBIT, o[1])
+                   and entry_line(re, draw, cap, 1) == (PAID_IN_CAPITAL_ACCT, DEBIT, o[2])
+                   and entry_line(re, draw, cap, 2) == (OWNERS_DRAW_ACCT, CREDIT, o[1] + o[2])))
+    # `Transaction.balanced`: debits equal credits (no entry has more than three lines)
+    Assert(n <= 3)
+    Assert(side_cents(re, draw, cap, DEBIT, 0) + side_cents(re, draw, cap, DEBIT, 1)
+           + side_cents(re, draw, cap, DEBIT, 2)
+           == side_cents(re, draw, cap, CREDIT, 0) + side_cents(re, draw, cap, CREDIT, 1)
+           + side_cents(re, draw, cap, CREDIT, 2))
 
 
 MISSING = 0

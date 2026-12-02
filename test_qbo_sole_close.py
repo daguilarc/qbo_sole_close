@@ -34,9 +34,10 @@ def temp_dir(test):
     return Path(tmp.name)
 
 class PlanClosingEntryTests(unittest.TestCase):
-    # Nagini proves the rule itself (plan_cents in closing_rule.py) for every input in
-    # cents. These tests cover the edge Nagini does not see: converting amounts to cents
-    # and back, building the entry lines, the error's message text, and sub-cent handling.
+    # Nagini proves the rule and its journal lines (plan_cents, entry_line in
+    # closing_rule.py) for every input in cents. These tests cover the edge Nagini does
+    # not see: converting amounts to cents and back, naming the proved accounts and sides
+    # for QuickBooks, the error's message text, and sub-cent handling.
 
     def test_draw_within_retained_earnings_omits_capital_line(self):
         lines = plan_closing_entry(D("50000.00"), D("-30000.00"), D("10000.00"))
