@@ -14,11 +14,13 @@ Users who want the macOS app should read [The automated journal entry](#the-auto
 
 ## The automated journal entry
 
-Intended to be run on January 1 or the first day of the new fiscal year, this script reads
-the Balance Sheet on the last day of the fiscal year that just ended. "Retained earnings"
-below is the previous year's net income less owner distributions (commonly known as
-dividends, but in this case it is the owner's draw), which QuickBooks rolls into Retained
-Earnings on the first day of the new year.
+Intended to be run at the beginning of the new fiscal year, after all other year-end
+adjustments, this script reads the Balance Sheet on the last day of the fiscal year that just
+ended. "Retained earnings" below is the balance of the Retained Earnings account, including
+the previous year's net income, which QuickBooks rolls into Retained Earnings on the first
+day of the new year. The close then subtracts the owner's draw (in a corporation, these
+distributions would be dividends), so the year's increase in Retained Earnings is net income
+less the draw.
 
 Paid-In Capital is the equity account representing the money the owner invested into the
 business. Your chart of accounts may use another name for it.
