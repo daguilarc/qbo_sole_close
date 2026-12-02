@@ -1,23 +1,27 @@
 # QuickBooks Online: Owner's Draw year-end close
 
 Once a year, `qbo_sole_close.py` closes a sole proprietor's **Owner's Draw** account in
-QuickBooks Online. The rule that decides the entry sits in its own small file,
-`closing_rule.py`, because Nagini, the tool that proves Python code correct, can only read
-short, plainly typed code. The script imports the rule from that file, so every entry it
-posts comes from the proved code.
+QuickBooks Online. This is the most basic adjusting entry a sole proprietor needs at year end.
+
+The rule that decides the entry sits in its own small file, `closing_rule.py`, because
+Nagini, the tool that proves the Python code always does what a written specification of
+the rule says, can only read short, plainly typed code. The script imports the rule from
+that file, so every entry it posts comes from the formally verified code.
 
 Read more: the [privacy policy](PRIVACY.md) and the [end-user license agreement](EULA.md).
 
-Read the sections that fit your work. Accountants who want the app read [What it posts](#what-it-posts), [What this changes in your books](#what-this-changes-in-your-books) and [Getting the Mac app without Terminal](#getting-the-mac-app-without-terminal). People using Terminal also read the Commands section and Parts A–C. The sections on proofs, files and tests are for developers.
+Users who want the macOS app should read [The automated journal entry](#the-automated-journal-entry), [Error reporting](#error-reporting) and [Getting the Mac app without Terminal](#getting-the-mac-app-without-terminal). People using Terminal also read the Commands section and Parts A–C. The sections on proofs, files and tests are for developers.
 
-## What it posts
+## The automated journal entry
 
-It reads the Balance Sheet on the last day of the fiscal year that just ended. "Retained
-earnings" below includes that year's net income, which QuickBooks rolls into Retained
+Intended to be run on January 1 or the first day of the new fiscal year, this script reads
+the Balance Sheet on the last day of the fiscal year that just ended. "Retained earnings"
+below is the previous year's net income less owner distributions (commonly known as
+dividends, but in this case it is the owner's draw), which QuickBooks rolls into Retained
 Earnings on the first day of the new year.
 
-Paid-In Capital is the equity account where you record money the owner put into the business. Your chart of
-accounts may use another name for it.
+Paid-In Capital is the equity account representing the money the owner invested into the
+business. Your chart of accounts may use another name for it.
 
 In this section, **draw** means the amount the owner withdrew. The QuickBooks Balance Sheet
 shows that amount as a negative Owner's Draw balance; a positive Owner's Draw balance is a
@@ -35,14 +39,15 @@ Read the table from top to bottom. The first row that matches decides the entry.
 | Draw > retained earnings, and the part above retained earnings is no more than Paid-In Capital | **Dr** Retained Earnings (all of it), **Dr** Paid-In Capital (the rest), **Cr** Owner's Draw (the full draw) |
 
 A **credit (positive) Owner's Draw balance** means money was put into the business and recorded
-in Owner's Draw. The close moves that balance to Paid-In Capital. The setup page asks you to tick a box
+in Owner's Draw—for example, the owner may have refunded a draw in excess of the original
+transaction amount. The close moves that balance to Paid-In Capital. The setup page asks you to tick a box
 confirming this account choice (see Part A, Step 3).
 
-Taking the shortfall from Paid-In Capital only after retained earnings is used up is this
-tool's rule, chosen by its author. It is a choice, not an accounting standard, so check with your
-accountant that it fits your books.
+Taking the shortfall from Paid-In Capital only after retained earnings is used up is the
+basic accounting judgment this script implements as a rule. This is an arbitrary choice
+intended to help sole proprietors, not an accounting standard per se.
 
-The entry is dated the **first day of the new fiscal year** and gets the journal number
+The journal entry is dated the **first day of the new fiscal year** and gets the journal number
 `CLOSE-<year>`. It uses the fiscal year start month set in your QuickBooks company settings, so a fiscal year that isn't the calendar year works too. For a fiscal year that ends December 31, 2025, the entry is dated January 1,
 2026 and numbered `CLOSE-2025`. If you run it again for the same year, it sees
 that entry and stops instead of posting it again.
@@ -52,19 +57,19 @@ decimal places) raises an error instead of being rounded — the closing rule an
 proofs are defined over whole cents, so such an amount means bad data, not a rounding
 decision.
 
-## What this changes in your books
+Each year it posts at most one entry, numbered `CLOSE-<year>`. It changes nothing else in
+your books.
 
-- **One journal entry, or none.** Each year it posts at most one entry, numbered
-  `CLOSE-<year>`. It changes nothing else in your books.
-- **The `close` command doesn't ask first.** `close` posts without asking, and a scheduled run
-  does too. The setup page's **Post close** button posts only after you tick a box.
-  Run `dry-run` first, or use the setup page's **Preview**, to see the entry before you post. Both show the same entry; dry-run is the Terminal command and Preview is the setup page's button.
-- **To undo it,** delete the `CLOSE-<year>` journal entry in QuickBooks. If you run `close`
-  again after that, it posts a new one.
+A scheduled run posts without asking. The setup page's **Post close** button posts only
+after you tick a box. To see the entry before you post, run `dry-run` in Terminal or click
+**Preview** on the setup page; both show the same entry.
 
-## If something goes wrong
+**To undo it,** delete the `CLOSE-<year>` journal entry in QuickBooks. If you run `close`
+again after that, it posts a new one.
 
-The script stops and prints what went wrong. It also saves the message, with the date and
+## Error reporting
+
+The script stops and prints error messages, but also saves the message, with the date and
 time, to `qbo_sole_close.log` in its folder, or in `~/Library/Application Support/qbo_sole_close/` for the Mac app (readable only by you; nothing sends it anywhere). A line can include account names and
 amounts, so read it before you post it anywhere public. When
 QuickBooks itself returns the error, the message includes Intuit's transaction ID
@@ -72,12 +77,7 @@ QuickBooks itself returns the error, the message includes Intuit's transaction I
 <https://github.com/daguilarc/qbo_sole_close/issues> and include the line from the log, with any account names or amounts removed. The
 setup page shows the same link at the bottom.
 
-## How it works, and what the proofs add
-
-This is the most basic adjusting entry a sole proprietor needs at year end. It is small on
-purpose, so the method is easy to see.
-
-### How the tool works, end to end
+## The script's lifecycle, beginning to end
 
 1. **Read.** It reads the Balance Sheet as of the last day of the fiscal year. That report
    shows the year's net income on its own line; the script adds it to Retained Earnings.
@@ -103,13 +103,19 @@ flowchart TD
     G -- no --> P[Post one journal entry dated the first day of the new fiscal year]
 ```
 
-### What the proofs add
+## Why bother with proofs?
 
-Formal verification means proving with mathematics that a rule does what it should for
-every possible input, instead of testing some inputs and hoping the rest behave. Here the
-rule is written in Lean, a programming language for proofs: each claim about the rule is a
-theorem, and Lean accepts the file only if every step of every proof checks. Nagini does the
-same for the Python copy of the rule that the script runs.
+"Formal verification" uses a mathematical proof to show that a program, or a rule inside
+it, does what a precise written specification says for every possible input, instead of
+testing some inputs and hoping no unforeseen edge cases ruin the party. Here the rule is
+written in Lean, a programming language for proofs: each claim about the rule is a theorem,
+and Lean accepts the file only if every step of every proof checks.
+
+Lean and Nagini split the work the way a policy and an audit do. Lean writes the policy:
+a specification that says, for any set of year-end balances, which entry is the right one,
+and a proof that exactly one entry ever meets it. Nagini audits the Python rule the script
+actually runs and proves that, for any balances, its answer meets that same specification.
+Since only one answer can meet it, the Python always posts the entry the proofs pick.
 
 The Lean library the model is built on, [Pacioli](https://github.com/agpalindrome/pacioli), guarantees two things for any entry built with
 it. Every entry balances: debits equal credits. And an entry that touches no asset account
@@ -141,8 +147,7 @@ picks. Lean proves them by arithmetic on the three balances, without using Pacio
   neither is Retained Earnings, and any credit balance in Owner's Draw was confirmed (S1).
   For every other choice it gives the matching reason (S2, S3).
 
-Human judgment sits in named definitions in the Lean file. Each has a comment that says who
-ruled it and when:
+Human judgment is required for several definitions in the Lean file:
 
 - `classify` treats all three accounts as equity, with Owner's Draw as contra-equity
   (ruled 2026-11-11). R2 and R11 use it.
@@ -154,12 +159,15 @@ ruled it and when:
   choices only when the two accounts are different equity accounts, neither is Retained
   Earnings, and any positive Owner's Draw balance has been confirmed.
 
-Outside the proofs: the QuickBooks connection (sign-in, reading reports, posting entries);
-the conversion from decimal amounts to whole cents; and the journal lines that
-`plan_closing_entry` builds from the rule's answer. Unit tests cover the conversion and
-the lines. Nagini proves that the Python closing rule meets `Spec`, and that the setup
-page's account rule meets `AcceptSpec`, for every input. The one step no tool checks is
-the hand copy of those two Lean specifications into Nagini's `Assert`s.
+There are several important parts that the proofs do not cover: the QuickBooks connection
+(sign-in, reading reports, posting entries); the conversion from the Balance Sheet's decimal
+amounts to whole cents; and the journal lines that `plan_closing_entry` builds from the
+rule's answer. The conversion sits outside the proofs because it uses Python's exact-decimal
+numbers, which Nagini cannot read. The journal lines could be proved, but they are built in
+`qbo_sole_close.py`, outside the file Nagini checks. Unit tests cover both instead. Nagini proves that the Python closing
+rule meets `Spec`, and that the setup page's account rule meets `AcceptSpec`, for every
+input. The one step no tool checks is the hand copy of those two Lean specifications into
+Nagini's `Assert`s.
 
 ## Commands
 
@@ -170,8 +178,6 @@ python3 qbo_sole_close.py close        post the closing entry (the year-end job)
 python3 qbo_sole_close.py refresh      renew the connection only (the monthly job)
 python3 qbo_sole_close.py dump-report  print the raw Balance Sheet data
 ```
-
----
 
 ## Getting the Mac app without Terminal
 
@@ -193,7 +199,7 @@ The app opens the setup page in your browser. If no keys are saved, the first sc
 
 1. Paste the client ID and the client secret, keep **sandbox** selected, and click **Save keys**.
 2. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
-3. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus, not **Save keys**). The rule that decides the entry is in [What it posts](#what-it-posts). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
+3. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus, not **Save keys**). The rule that decides the entry is in [The automated journal entry](#the-automated-journal-entry). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
 4. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. A sandbox company has Intuit's test-company name, such as "Sandbox Company US …", so you can tell it isn't your real company. You can skip Part C unless you want to use a real company. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
 5. Click **Done** to quit. The app also quits after 30 minutes without use. Saved keys and accounts stay; only choices you have not saved are lost. Open it again to bring the page back.
 
@@ -227,8 +233,6 @@ already has Python 3, and the script uses only Python's built-in libraries.
 
 Every command below is typed in that Terminal window, from this folder. If you close
 Terminal, repeat step 2 above first.
-
----
 
 ## Part A: set up and test on the sandbox
 
@@ -337,8 +341,6 @@ Run `close` again and it should say the entry already exists and post nothing. T
 another scenario, delete the `CLOSE-<year>` entry in the sandbox, change your test
 entries, and repeat steps 5–6.
 
----
-
 ### Tested in the sandbox (November 29, 2026)
 
 On November 29, 2026, the owner ran this version against an Intuit sandbox company, starting
@@ -446,9 +448,7 @@ shows what it printed. To stop a job, run
 The Mac app does not schedule anything. With the app, open it after your fiscal year ends
 to post the close, and open it now and then so the connection doesn't lapse.
 
----
-
-## Part C: going live (production, advanced)
+## Part C: going live (production)
 
 You only need this part to use a real company; sandbox testing doesn't need it. This part has not been run on a real company yet.
 
@@ -483,8 +483,6 @@ old connection, so you connect again.
 
 Connect the real company, choose its accounts, and check the entry before posting or
 scheduling anything.
-
----
 
 ## Files
 

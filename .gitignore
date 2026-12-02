@@ -13,3 +13,4 @@ build/
 dist/
 *.spec
 scheduled.log
+.edits/
