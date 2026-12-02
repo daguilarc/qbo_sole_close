@@ -1,8 +1,9 @@
 """The closing rule and the setup page's account rule, verified with Nagini.
 
 Formal model: formal/QboSoleClose.lean. `closing_rule_spec` restates the Lean
-predicate `Spec`, and Lean proves (R13, R14) that an outcome meets `Spec`
-exactly when it is the one `plan` gives. `account_rule_spec` restates
+predicate `Spec` and the structure `Posting`, one Assert per Lean condition, and
+Lean proves (R13, R14) that an outcome meets `Spec` exactly when it is the one
+`plan` gives. `account_rule_spec` restates
 `AcceptSpec`, and Lean proves (S2, S3) that a verdict meets it exactly when it
 is the one `accept` gives. Nagini proves `plan_cents` and `accept_code` meet
 them for every input:  nagini closing_rule.py
@@ -37,21 +38,33 @@ def plan_cents(re: int, draw: int, cap: int) -> Tuple[int, int, int]:
 
 
 def closing_rule_spec(re: int, draw: int, cap: int) -> None:
-    """Checked by Nagini only; never called. Each Assert is one part of the Lean
-    `Spec`; `draw > 0` is the judgment `positiveDrawIsContribution`."""
+    """Checked by Nagini only; never called. Restates the Lean `Spec` (and the
+    `Posting` structure it uses) for the outcome `o = plan_cents(...)`, one Assert
+    per Lean condition, in Lean's order. `Spec` has one clause per `Outcome`
+    constructor; each is an Implies on `o[0]`, the constructor tag. `draw > 0` is
+    the judgment `positiveDrawIsContribution`. The four Asserts marked
+    "encoding" have no Lean counterpart: Lean's `Outcome` type gives them for free
+    and the Python tuple `(kind, a, b)` does not."""
     o = plan_cents(re, draw, cap)
+    # encoding: o[0] is a constructor of `Outcome`
     Assert(0 <= o[0] and o[0] <= 3)
+    # encoding: `a` and `b` are `ℕ` in Lean
     Assert(o[1] >= 0 and o[2] >= 0)
-    Assert((o[0] == NOTHING) == (not draw > 0 and (re <= 0 or draw == 0)))          # R7′
-    Assert((o[0] == INSUFFICIENT) == (re > 0 and -draw > re and -draw - re > cap))  # R8
-    Assert((o[0] == RECLASSIFY) == (draw > 0))                                      # R9
-    Assert(Implies(o[0] == RECLASSIFY, o[1] == draw and o[2] == 0))                 # R9
-    Assert(Implies(o[0] == NOTHING or o[0] == INSUFFICIENT,
-                   o[1] == 0 and o[2] == 0))                                        # encoding
-    Assert(Implies(o[0] == POST,
-                   draw + o[1] + o[2] == 0 and 0 < o[1] and re - o[1] >= 0         # R3, R4
-                   and Implies(o[2] > 0, o[1] == re)                               # R6
-                   and Implies(o[1] < re, o[2] == 0)))                             # R6
+    # encoding: `.nothing` and `.insufficient` carry no amounts, `.reclassify` no `b`
+    Assert(Implies(o[0] == NOTHING or o[0] == INSUFFICIENT, o[1] == 0 and o[2] == 0))
+    Assert(Implies(o[0] == RECLASSIFY, o[2] == 0))
+    # Spec, `.nothing` (R7′)
+    Assert(Implies(o[0] == NOTHING, not draw > 0 and (re <= 0 or draw == 0)))
+    # Spec, `.insufficient` (R8)
+    Assert(Implies(o[0] == INSUFFICIENT, re > 0 and -draw > re and -draw - re > cap))
+    # Spec, `.reclassify a` (R9), with a = o[1]
+    Assert(Implies(o[0] == RECLASSIFY, draw > 0 and o[1] == draw))
+    # Spec, `.post a b` is `Posting re draw cap a b`, with a = o[1], b = o[2]
+    Assert(Implies(o[0] == POST, draw + o[1] + o[2] == 0))                  # draw_zeroed (R3)
+    Assert(Implies(o[0] == POST, 0 < o[1]))                                 # re_amount_positive (R4)
+    Assert(Implies(o[0] == POST, re - o[1] >= 0))                           # re_stays_nonneg (R4)
+    Assert(Implies(o[0] == POST, Implies(o[2] > 0, cap - o[2] >= 0)))       # capital_stays_nonneg (R5)
+    Assert(Implies(o[0] == POST, Implies(o[2] > 0, o[1] == re)))            # re_used_first (R6)
 
 
 MISSING = 0

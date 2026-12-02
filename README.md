@@ -134,8 +134,9 @@ picks. Lean proves them by arithmetic on the three balances, without using Pacio
 - The close moves a positive draw balance to Paid-In Capital for exactly that amount, which
   zeroes the draw (R9, R10).
 - Each reclassification entry balances (R12) and leaves total equity unchanged (R11).
-- `plan`'s outcome meets `Spec`, the specification that gathers R3, R4, R6, R7′, R8 and R9
-  into one statement (R13). Any outcome that meets `Spec` is the one `plan` gives (R14).
+- `plan`'s outcome meets `Spec`, the specification that states, for each kind of outcome,
+  when it is the right one: R7′, R8 and R9 for no entry, the error and a reclassification,
+  and R3–R6 for a closing entry (R13). Any outcome that meets `Spec` is the one `plan` gives (R14).
 - The setup page saves your two accounts only when they are different equity accounts,
   neither is Retained Earnings, and any credit balance in Owner's Draw was confirmed (S1).
   For every other choice it gives the matching reason (S2, S3).
@@ -533,8 +534,9 @@ constructed unless debits equal credits. Machine-checked proofs show that:
 13. S1: the setup page saves a selection exactly when the two accounts are separate equity
     accounts, neither is Retained Earnings, and any positive Owner's Draw balance has been
     confirmed.
-14. R13: `plan`'s outcome meets `Spec`, which gathers R3, R4, R6, R7′, R8 and R9 into one
-    statement. `Spec` names the contribution judgment.
+14. R13: `plan`'s outcome meets `Spec`, which states for each kind of outcome when it is
+    the right one (R7′, R8, R9, and R3–R6 for a closing entry). `Spec` names the
+    contribution judgment. R3–R9 are derived from R13 and R14 instead of proved one by one.
 15. R14: any outcome that meets `Spec` is the outcome `plan` gives, so `Spec` describes the
     rule exactly.
 16. S2: the setup page's verdict meets `AcceptSpec`, which says when each verdict applies
@@ -547,7 +549,8 @@ holds both rules the script runs, each with a function that restates its Lean
 specification as one Nagini `Assert` per clause:
 
 - `plan_cents`, the closing rule over whole cents, and `closing_rule_spec`, which restates
-  `Spec`. With R13 and R14, Nagini's proof shows `plan_cents` gives the same outcome as
+  `Spec` one Assert per Lean condition, plus four Asserts for the Python tuple that
+  stores an outcome (Lean's `Outcome` type needs none). With R13 and R14, Nagini's proof shows `plan_cents` gives the same outcome as
   `plan` on every input.
 - `accept_code`, the setup page's account rule, and `account_rule_spec`, which restates
   `AcceptSpec`. With S2 and S3, Nagini's proof shows `accept_code` gives the same verdict

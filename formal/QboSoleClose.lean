@@ -30,13 +30,14 @@ than rounding, so every value reaching this model is an exact number of cents.
 Outputs are Pacioli magnitudes (`ℕ` cents).
 
 The Python implementation is not generated from this model. `Spec` (below)
-states what R3, R4, R6, R7′, R8 and R9 say about one outcome; R13 and R14 prove
-an outcome meets `Spec` exactly when it is `plan`'s. `closing_rule.py`
-restates `Spec` as Nagini `Assert`s, and Nagini proves the Python rule
-`plan_cents` meets them for every input (`nagini closing_rule.py`, run by
-test_qbo_sole_close.py). The setup page's account rule works the same way:
-`AcceptSpec` describes each verdict, S2 and S3 prove a verdict meets it exactly
-when it is `accept`'s, and Nagini proves the Python `accept_code` meets it.
+states what R3–R6, R7′, R8 and R9 say about one outcome; R13 and R14 prove an
+outcome meets `Spec` exactly when it is `plan`'s, and R3–R9 are derived from
+that. `closing_rule.py` restates the same conditions as Nagini `Assert`s, and
+Nagini proves the Python rule `plan_cents` meets them for every input
+(`nagini closing_rule.py`, run by test_qbo_sole_close.py). The setup page's
+account rule works the same way: `AcceptSpec` describes each verdict, S2 and S3
+prove a verdict meets it exactly when it is `accept`'s, and Nagini proves the
+Python `accept_code` meets it.
 -/
 import Pacioli
 
@@ -54,7 +55,7 @@ inductive Acct where
 /-- Chart-of-accounts judgment (Pacioli's `classify` seam): all three are equity.
 Owner's Draw is a contra-equity account; under Pacioli's net-pool semantics it
 is assigned to the pool it reduces. Ruled by the owner of this repo, 2026-11-11.
-`equity_unchanged` (R2) and `reclass_equity_unchanged` (R11) depend on this judgment. -/
+`transaction_equity_unchanged` (and so R2 and R11) depends on this judgment. -/
 def classify : Acct → AccountClass := fun _ => .claim .equity
 
 /-- Entries in one currency (`Unit`), cents (`ℕ`), with no timestamp (`Unit`). -/
@@ -72,9 +73,7 @@ def closingEntries (fromRE fromCap : ℕ) : List E :=
 proof that debits equal credits; this is where balance is enforced. -/
 def closingTxn (fromRE fromCap : ℕ) : Transaction Acct Unit ℕ Unit :=
   ⟨closingEntries fromRE fromCap, by
-    intro c
-    cases c
-    simp [closingEntries, totalDebits, totalCredits]⟩
+    intro c; cases c; simp [closingEntries, totalDebits, totalCredits]⟩
 
 /-- Judgment: a credit balance in Owner's Draw is owner contributions and is
 closed to Paid-In Capital. Ruled by the owner of this repo, 2026-11-15. -/
@@ -88,9 +87,7 @@ def reclassEntries (a : ℕ) : List E :=
 /-- The reclassification entry as a Pacioli `Transaction`. -/
 def reclassTxn (a : ℕ) : Transaction Acct Unit ℕ Unit :=
   ⟨reclassEntries a, by
-    intro c
-    cases c
-    simp [reclassEntries, totalDebits, totalCredits]⟩
+    intro c; cases c; simp [reclassEntries, totalDebits, totalCredits]⟩
 
 inductive Outcome where
   | nothing                     -- post no entry
@@ -106,77 +103,26 @@ def plan (re draw cap : Int) : Outcome :=
   else if -draw > re ∧ -draw - re > cap then .insufficient
   else .post (min re (-draw)).toNat (-draw - min re (-draw)).toNat
 
+/-! ## Transactions: balance and equity (R1, R12, R2, R11) -/
+
+/-- Every Pacioli `Transaction` on `Acct` leaves total equity unchanged: equity
+increases exactly as much as it decreases. Pacioli's
+`accounting_equation_differential` says asset change = claim change; `classify`
+makes every `Acct` account a claim, so no asset entry exists and the asset change
+is zero. Depends on the judgment `classify`. -/
+theorem transaction_equity_unchanged (t : Transaction Acct Unit ℕ Unit) :
+    claimIncrease classify () t.entries = claimDecrease classify () t.entries := by
+  have h := accounting_equation_differential classify t ()
+  have no_assets : assetEntries classify t.entries = [] := by
+    simp [assetEntries, classify, AccountClass.isAsset]
+  simp only [assetIncrease, assetDecrease, no_assets, totalBy_nil, zero_add, add_zero] at h
+  exact h.symm
+
 /-- R1: every closing entry balances (debits = credits). This is Pacioli's
 `Transaction.balanced` invariant, which holds by construction. -/
 theorem balances (a b : ℕ) :
     totalDebits () (closingTxn a b).entries = totalCredits () (closingTxn a b).entries :=
   (closingTxn a b).balanced ()
-
-/-- R2: the close only moves amounts between equity accounts: it decreases
-equity exactly as much as it increases it. Derived from Pacioli's
-`accounting_equation_differential`, since no asset account is touched. -/
-theorem equity_unchanged (a b : ℕ) :
-    claimIncrease classify () (closingTxn a b).entries
-      = claimDecrease classify () (closingTxn a b).entries := by
-  have h := accounting_equation_differential classify (closingTxn a b) ()
-  have no_assets : assetEntries classify (closingTxn a b).entries = [] := by
-    simp [assetEntries, closingTxn, closingEntries, classify, AccountClass.isAsset]
-  simp only [assetIncrease, assetDecrease, no_assets, totalBy_nil, zero_add, add_zero] at h
-  exact h.symm
-
-/-- R3: the credit to Owner's Draw equals the draw, so the account closes to zero. -/
-theorem draw_zeroed {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
-    draw + ((a + b : ℕ) : Int) = 0 := by
-  unfold plan positiveDrawIsContribution at h; split at h <;> (try split at h) <;> (try split at h) <;> simp_all
-  all_goals omega
-
-/-- R4: Retained Earnings is reduced by a positive amount and never below zero. -/
-theorem re_stays_nonneg {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
-    0 < a ∧ re - a ≥ 0 := by
-  unfold plan positiveDrawIsContribution at h; split at h <;> (try split at h) <;> (try split at h) <;> simp_all
-  all_goals omega
-
-/-- R5: when Paid-In Capital is drawn down, it never goes below zero. -/
-theorem capital_stays_nonneg {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
-    b > 0 → cap - b ≥ 0 := by
-  unfold plan positiveDrawIsContribution at h; split at h <;> (try split at h) <;> (try split at h) <;> simp_all
-  all_goals omega
-
-/-- R6: capital is touched only after Retained Earnings is used up; otherwise the
-remainder of Retained Earnings stays where it is. -/
-theorem capital_only_after_re {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
-    (b > 0 → (a : Int) = re) ∧ ((a : Int) < re → b = 0) := by
-  unfold plan positiveDrawIsContribution at h; split at h <;> (try split at h) <;> (try split at h) <;> simp_all
-  all_goals omega
-
-/-- R7′: nothing is posted exactly when the draw is not a contribution and
-retained earnings ≤ 0 or there are no draws. -/
-theorem nothing_iff (re draw cap : Int) :
-    plan re draw cap = .nothing ↔
-      (¬ positiveDrawIsContribution draw ∧ (re ≤ 0 ∨ draw = 0)) := by
-  unfold plan positiveDrawIsContribution; split <;> (try split) <;> (try split) <;> simp_all <;> omega
-
-/-- R8: the error fires exactly when retained earnings is positive, the draw exceeds
-it, and the shortfall exceeds Paid-In Capital. A negative capital balance alone is not an error. -/
-theorem insufficient_iff (re draw cap : Int) :
-    plan re draw cap = .insufficient ↔ (re > 0 ∧ -draw > re ∧ -draw - re > cap) := by
-  unfold plan positiveDrawIsContribution; split <;> (try split) <;> (try split) <;> simp_all
-  all_goals omega
-
-/-- R9: a reclassification is planned exactly when the draw is a contribution,
-and its amount is the draw balance. -/
-theorem reclassify_iff (re draw cap : Int) (a : ℕ) :
-    plan re draw cap = .reclassify a ↔
-      (positiveDrawIsContribution draw ∧ (a : Int) = draw) := by
-  unfold plan positiveDrawIsContribution; split <;> (try split) <;> (try split) <;> simp_all
-  all_goals omega
-
-/-- R10: the reclassification zeroes Owner's Draw. -/
-theorem reclass_zeroes_draw {re draw cap : Int} {a : ℕ}
-    (h : plan re draw cap = .reclassify a) :
-    positiveDrawIsContribution draw ∧ draw - (a : Int) = 0 := by
-  have := (reclassify_iff re draw cap a).1 h
-  exact ⟨this.1, by omega⟩
 
 /-- R12: every reclassification entry balances (debits = credits), by
 Pacioli's `Transaction.balanced` invariant, as R1 for the closing entry. -/
@@ -184,63 +130,141 @@ theorem reclass_balances (a : ℕ) :
     totalDebits () (reclassTxn a).entries = totalCredits () (reclassTxn a).entries :=
   (reclassTxn a).balanced ()
 
+/-- R2: the close only moves amounts between equity accounts, so total equity is
+unchanged. Depends on the judgment `classify`. -/
+theorem equity_unchanged (a b : ℕ) :
+    claimIncrease classify () (closingTxn a b).entries
+      = claimDecrease classify () (closingTxn a b).entries :=
+  transaction_equity_unchanged (closingTxn a b)
+
 /-- R11: the reclassification only moves an amount between equity accounts, so
-total equity is unchanged (as R2). -/
+total equity is unchanged (as R2). Depends on the judgment `classify`. -/
 theorem reclass_equity_unchanged (a : ℕ) :
     claimIncrease classify () (reclassTxn a).entries
-      = claimDecrease classify () (reclassTxn a).entries := by
-  have h := accounting_equation_differential classify (reclassTxn a) ()
-  have no_assets : assetEntries classify (reclassTxn a).entries = [] := by
-    simp [assetEntries, reclassTxn, reclassEntries, classify, AccountClass.isAsset]
-  simp only [assetIncrease, assetDecrease, no_assets, totalBy_nil, zero_add, add_zero] at h
-  exact h.symm
+      = claimDecrease classify () (reclassTxn a).entries :=
+  transaction_equity_unchanged (reclassTxn a)
 
-/-! ## The rule's full specification -/
+/-! ## The closing rule's specification -/
 
-/-- What R3, R4, R6, R7′, R8 and R9 say about one outcome `o` for the balances
-`re draw cap`. It names the judgment `positiveDrawIsContribution`.
-`closing_rule.py` transcribes it as the `Assert`s in `closing_rule_spec`, which
-Nagini proves `plan_cents` meets for every input. -/
+/-- What a posted outcome `.post a b` promises (R3–R6). `a` is taken from
+Retained Earnings and `b` from Paid-In Capital, both in cents. -/
+structure Posting (re draw cap : Int) (a b : ℕ) : Prop where
+  /-- R3 -/
+  draw_zeroed : draw + (a : Int) + (b : Int) = 0
+  /-- R4 -/
+  re_amount_positive : 0 < a
+  /-- R4 -/
+  re_stays_nonneg : re - (a : Int) ≥ 0
+  /-- R5 -/
+  capital_stays_nonneg : b > 0 → cap - (b : Int) ≥ 0
+  /-- R6 -/
+  re_used_first : b > 0 → (a : Int) = re
+
+/-- What the closing rule must do with the balances `re draw cap`: the condition
+under which each kind of outcome is valid, one clause per constructor. It names
+the judgment `positiveDrawIsContribution`. `closing_rule.py` transcribes the
+same conditions as the `Assert`s in `closing_rule_spec`, which Nagini proves
+`plan_cents` meets for every input. `Spec` never mentions `plan`. -/
 def Spec (re draw cap : Int) (o : Outcome) : Prop :=
-  (o = .nothing ↔ (¬ positiveDrawIsContribution draw ∧ (re ≤ 0 ∨ draw = 0))) ∧
-  (o = .insufficient ↔ (re > 0 ∧ -draw > re ∧ -draw - re > cap)) ∧
-  (∀ a : ℕ, o = .reclassify a ↔ (positiveDrawIsContribution draw ∧ (a : Int) = draw)) ∧
-  (∀ a b : ℕ, o = .post a b →
-     draw + ((a + b : ℕ) : Int) = 0 ∧ 0 < a ∧ re - a ≥ 0 ∧
-     (b > 0 → (a : Int) = re) ∧ ((a : Int) < re → b = 0))
+  match o with
+  | .nothing =>                                                   -- R7′
+      ¬ positiveDrawIsContribution draw ∧ (re ≤ 0 ∨ draw = 0)
+  | .insufficient =>                                              -- R8
+      re > 0 ∧ -draw > re ∧ -draw - re > cap
+  | .reclassify a =>                                              -- R9
+      positiveDrawIsContribution draw ∧ (a : Int) = draw
+  | .post a b => Posting re draw cap a b
 
-/-- R13: the rule meets its specification (from R3, R4, R6, R7′, R8, R9). -/
-theorem plan_meets_spec (re draw cap : Int) : Spec re draw cap (plan re draw cap) :=
-  ⟨nothing_iff re draw cap, insufficient_iff re draw cap,
-   fun a => reclassify_iff re draw cap a,
-   fun _ _ h => ⟨draw_zeroed h, (re_stays_nonneg h).1, (re_stays_nonneg h).2,
-                 (capital_only_after_re h).1, (capital_only_after_re h).2⟩⟩
+/-- R13: the rule meets its specification. -/
+theorem plan_meets_spec (re draw cap : Int) : Spec re draw cap (plan re draw cap) := by
+  -- `split_ifs` makes one goal per branch of `plan`; linear arithmetic (`omega`)
+  -- proves each. The `.post` branch is a `Posting`, so each of its 5 fields is a goal.
+  unfold plan
+  split_ifs <;> simp only [Spec, positiveDrawIsContribution] at * <;>
+    first | omega | exact ⟨by omega, by omega, by omega, by omega, by omega⟩
 
 /-- R14: only the rule meets it: any outcome satisfying `Spec` is the one `plan`
-gives. With R13, an outcome meets `Spec` exactly when it is `plan`'s. -/
+gives. -/
 theorem spec_unique (re draw cap : Int) (o : Outcome) (h : Spec re draw cap o) :
     o = plan re draw cap := by
-  obtain ⟨hn, hi, hr, hp⟩ := h
-  unfold positiveDrawIsContribution at hn hr
-  unfold plan positiveDrawIsContribution
+  unfold plan
   cases o with
-  | nothing => have := hn.1 rfl; split_ifs <;> first | rfl | omega
-  | insufficient => have := hi.1 rfl; split_ifs <;> first | rfl | omega
+  | nothing => simp only [Spec, positiveDrawIsContribution] at h; split_ifs <;> first | rfl | omega
+  | insufficient => simp only [Spec] at h; split_ifs <;> first | rfl | omega
   | reclassify a =>
-    have := (hr a).1 rfl
-    split_ifs <;> first | (congr 1; omega)
+    simp only [Spec, positiveDrawIsContribution] at h
+    split_ifs <;> (congr 1; omega)
   | post a b =>
-    obtain ⟨h3, h4a, h4b, h6a, h6b⟩ := hp a b rfl
-    have nn : ¬ (Outcome.post a b = .nothing) := by simp
-    have ni : ¬ (Outcome.post a b = .insufficient) := by simp
-    have nr : ¬ (positiveDrawIsContribution draw) := by
-      intro hpos
-      have := (hr draw.toNat).2 ⟨hpos, by unfold positiveDrawIsContribution at hpos; omega⟩
-      simp at this
-    unfold positiveDrawIsContribution at nr
-    have c1 := mt hn.2 nn
-    have c2 := mt hi.2 ni
+    obtain ⟨draw_zeroed, re_positive, re_nonneg, cap_nonneg, re_first⟩ := h
     split_ifs <;> first | omega | (simp only [Outcome.post.injEq]; constructor <;> omega)
+
+/-- R13 and R14 together. -/
+theorem spec_iff_plan (re draw cap : Int) (o : Outcome) :
+    Spec re draw cap o ↔ o = plan re draw cap :=
+  ⟨spec_unique re draw cap o, fun h => h ▸ plan_meets_spec re draw cap⟩
+
+/-! ## The closing rule's requirements, derived from `Spec` -/
+
+/-- A posted outcome's full list of promises, from `plan_meets_spec`. -/
+theorem posting_of_plan {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
+    Posting re draw cap a b := by
+  have meets_spec := plan_meets_spec re draw cap
+  rwa [h] at meets_spec   -- `Spec … (.post a b)` unfolds to `Posting … a b`
+
+/-- R3: the credit to Owner's Draw equals the draw, so the account closes to zero. -/
+theorem draw_zeroed {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
+    draw + ((a + b : ℕ) : Int) = 0 := by
+  have := (posting_of_plan h).draw_zeroed
+  omega
+
+/-- R4: Retained Earnings is reduced by a positive amount and never below zero. -/
+theorem re_stays_nonneg {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
+    0 < a ∧ re - a ≥ 0 :=
+  ⟨(posting_of_plan h).re_amount_positive, (posting_of_plan h).re_stays_nonneg⟩
+
+/-- R5: when Paid-In Capital is drawn down, it never goes below zero. -/
+theorem capital_stays_nonneg {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
+    b > 0 → cap - b ≥ 0 :=
+  (posting_of_plan h).capital_stays_nonneg
+
+/-- R6: capital is touched only after Retained Earnings is used up; otherwise the
+remainder of Retained Earnings stays where it is. `Posting` states only the first
+half. The second follows because `b` is a natural number: if `a < re`, then `b > 0`
+would force `a = re`, so `b = 0`. -/
+theorem capital_only_after_re {re draw cap : Int} {a b : ℕ} (h : plan re draw cap = .post a b) :
+    (b > 0 → (a : Int) = re) ∧ ((a : Int) < re → b = 0) := by
+  have re_used_first := (posting_of_plan h).re_used_first
+  refine ⟨re_used_first, fun a_below_re => ?_⟩
+  by_contra b_ne_zero
+  have := re_used_first (Nat.pos_of_ne_zero b_ne_zero)
+  omega
+
+/-- R7′: nothing is posted exactly when the draw is not a contribution and
+retained earnings ≤ 0 or there are no draws. -/
+theorem nothing_iff (re draw cap : Int) :
+    plan re draw cap = .nothing ↔
+      (¬ positiveDrawIsContribution draw ∧ (re ≤ 0 ∨ draw = 0)) :=
+  (eq_comm.trans (spec_iff_plan re draw cap .nothing).symm)
+
+/-- R8: the error fires exactly when retained earnings is positive, the draw exceeds
+it, and the shortfall exceeds Paid-In Capital. A negative capital balance alone is not an error. -/
+theorem insufficient_iff (re draw cap : Int) :
+    plan re draw cap = .insufficient ↔ (re > 0 ∧ -draw > re ∧ -draw - re > cap) :=
+  (eq_comm.trans (spec_iff_plan re draw cap .insufficient).symm)
+
+/-- R9: a reclassification is planned exactly when the draw is a contribution,
+and its amount is the draw balance. -/
+theorem reclassify_iff (re draw cap : Int) (a : ℕ) :
+    plan re draw cap = .reclassify a ↔
+      (positiveDrawIsContribution draw ∧ (a : Int) = draw) :=
+  (eq_comm.trans (spec_iff_plan re draw cap (.reclassify a)).symm)
+
+/-- R10: the reclassification zeroes Owner's Draw. -/
+theorem reclass_zeroes_draw {re draw cap : Int} {a : ℕ}
+    (h : plan re draw cap = .reclassify a) :
+    positiveDrawIsContribution draw ∧ draw - (a : Int) = 0 := by
+  have := (reclassify_iff re draw cap a).1 h
+  exact ⟨this.1, by omega⟩
 
 /-! ## Setup page: which accounts may be saved -/
 
