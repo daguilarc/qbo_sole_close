@@ -41,7 +41,9 @@ chosen account Ids.
    the script moves them into the Keychain once, removes them from the file (keeping the
    rest), and says so. Consumer: Diego and anyone with a working setup today.
 4. **Docs.** README, PRIVACY ("keys stay on your Mac" becomes "in your Mac's Keychain"),
-   the setup page's footer (it names the wrong log folder for the app). Consumer: readers.
+   the setup page's footer (it names the wrong log folder for the app), and the essay (KC-5:
+   only what this change makes false; delivered as the single `~/Desktop/quickbooks-essay.docx`,
+   after checking it for the owner's edits). Consumer: readers.
 5. **One review round**, including an attack on where a secret could still leak (process
    list, logs, page, files), then fix.
 6. **Rebuild the universal app** for the release.
