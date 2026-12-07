@@ -1,0 +1,5 @@
+P1 outcome mix of old to_cents: {'ok': 4455, 'sub_cent': 54, 'format': 15538}
+P2 mix: {'nothing': 993, 'lines': 3801, 'insufficient': 657}
+counts: {'P1': 20047, 'P2': 5451, 'P3': 322, 'P4': 1800, 'P4ids': 8}
+mismatches: 0
+PASS

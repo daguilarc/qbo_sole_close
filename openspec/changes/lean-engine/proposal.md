@@ -97,3 +97,21 @@ Raised by the task 1 executor; settled by Claude as conventions under LE-1 and L
   Task 2's comparison runs on the Ids in the test fixtures.
 - **A closing entry with no Paid-In Capital amount** has no zero Paid-In Capital line, so its
   lines equal the Pacioli entries with that line filtered out (theorem L3).
+
+## Revision (2026-12-07), task 2 gaps settled under LE-3
+
+Raised by the task 2 executor (its comparison passed; evidence/task2/). Settled by Claude as
+conventions that keep LE-3 ("Python does no accounting or arithmetic") whole:
+- **Every number Python shows or acts on comes from the program.** `plan` also returns the
+  parsed balances (Net Income total; retained earnings including Net Income; draw; capital),
+  each as cents and as display text, plus whether the draw needs confirmation. `amount` returns
+  cents and display text. Errors carry the offending text. The display text is produced in
+  `QboRule.lean`, and a theorem proves that parsing it gives back the same cents. Python
+  formats the page layout and compares nothing numerically.
+- **Finding the program.** In order: the `QBO_RULE` environment variable; the copy bundled in
+  the Mac app (task 3); `formal/.lake/build/bin/qbo_rule`. If none exists, the script stops
+  with a message saying how to build or download it.
+- **`plan_closing_entry`** takes the raw texts (retained earnings, draw, capital, Net Income rows).
+- **Tests.** Tests that called `to_cents` call the program through the script's own wrapper.
+  `test_runs_without_nagini` and the Nagini test go with what they test; a test that a missing
+  program gives the clear message replaces them. The round-trip test may take its ~7 s.
