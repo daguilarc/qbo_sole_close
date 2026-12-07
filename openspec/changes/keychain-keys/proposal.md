@@ -18,8 +18,9 @@ the key form passes unchanged.
 
 ## Map
 
-Keys: macOS Keychain items (service `qbo_sole_close`, accounts `client_id`,
-`client_secret`) → read by the script through the `security` command each time it needs
+Keys: macOS Keychain items kept apart per environment (service `qbo_sole_close.sandbox` or
+`qbo_sole_close.production`, matching `environment` in `config.json`; accounts `client_id`,
+`client_secret`), so sandbox and production keys and connections never overwrite each other → read by the script through the `security` command each time it needs
 them → used only in the Intuit token request. The connection (tokens) moves to a Keychain
 item too. `config.json` keeps only what is not secret: environment, redirect address, the
 chosen account Ids.
