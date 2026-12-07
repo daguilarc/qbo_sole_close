@@ -1,0 +1,22 @@
+✔ [660/662] Built QboRule (353ms)
+✖ [661/662] Building QboSoleClose (2.0s)
+trace: .> LEAN_PATH=/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Cli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/batteries/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Qq/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/aesop/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/proofwidgets/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/importGraph/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/plausible/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/mathlib/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/pacioli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean /Users/diegoaguilar-canabal/.elan/toolchains/leanprover--lean4---v4.32.0/bin/lean /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/QboSoleClose.lean -o /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.olean -i /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.ilean -c /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.c --setup /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.setup.json --json
+error: QboSoleClose.lean:524:0: Not a definitional equality: the left-hand side
+  parseAmount ('-' :: rest)
+is not definitionally equal to the right-hand side
+  Except.map (fun n => -n) do
+    let a ← parseMagnitude rest
+    pure ↑a
+error: QboSoleClose.lean:525:81: Type mismatch
+  rfl
+has type
+  ?m.10 = ?m.10
+but is expected to have type
+  parseAmount ('-' :: rest) =
+    Except.map (fun n => -n) do
+      let a ← parseMagnitude rest
+      pure ↑a
+error: Lean exited with code 1
+Some required targets logged failures:
+- QboSoleClose
+error: build failed

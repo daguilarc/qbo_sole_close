@@ -40,17 +40,11 @@ prove a verdict meets it exactly when it is `accept`'s, and Nagini proves the
 Python `accept_code` meets it.
 -/
 import Pacioli
+import QboRule
 
 open Pacioli
 
 namespace QboSoleClose
-
-/-- The three accounts the close touches. -/
-inductive Acct where
-  | retainedEarnings
-  | paidInCapital
-  | ownersDraw
-  deriving DecidableEq, Repr
 
 /-- Chart-of-accounts judgment (Pacioli's `classify` seam): all three are equity.
 Owner's Draw is a contra-equity account; under Pacioli's net-pool semantics it
@@ -75,10 +69,6 @@ def closingTxn (fromRE fromCap : ℕ) : Transaction Acct Unit ℕ Unit :=
   ⟨closingEntries fromRE fromCap, by
     intro c; cases c; simp [closingEntries, totalDebits, totalCredits]⟩
 
-/-- Judgment: a credit balance in Owner's Draw is owner contributions and is
-closed to Paid-In Capital. Ruled by the owner of this repo, 2026-11-15. -/
-abbrev positiveDrawIsContribution (draw : Int) : Prop := draw > 0
-
 /-- The reclassification entry: Dr Owner's Draw `a`, Cr Paid-In Capital `a`. -/
 def reclassEntries (a : ℕ) : List E :=
   [⟨.ownersDraw, (), a, .debit, ()⟩,
@@ -88,20 +78,6 @@ def reclassEntries (a : ℕ) : List E :=
 def reclassTxn (a : ℕ) : Transaction Acct Unit ℕ Unit :=
   ⟨reclassEntries a, by
     intro c; cases c; simp [reclassEntries, totalDebits, totalCredits]⟩
-
-inductive Outcome where
-  | nothing                     -- post no entry
-  | insufficient                -- error: draw exceeds available capital
-  | post (fromRE fromCap : ℕ)   -- post `closingTxn fromRE fromCap`
-  | reclassify (amt : ℕ)        -- post `reclassTxn amt`
-  deriving DecidableEq, Repr
-
-/-- The closing rule. -/
-def plan (re draw cap : Int) : Outcome :=
-  if positiveDrawIsContribution draw then .reclassify draw.toNat
-  else if re ≤ 0 ∨ -draw ≤ 0 then .nothing
-  else if -draw > re ∧ -draw - re > cap then .insufficient
-  else .post (min re (-draw)).toNat (-draw - min re (-draw)).toNat
 
 /-! ## Transactions: balance and equity (R1, R12, R2, R11) -/
 
@@ -274,28 +250,6 @@ accounts, neither of them Retained Earnings. Ruled by the owner of this repo,
 def separateAccounts (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ) : Prop :=
   ∃ d c, draw = some d ∧ cap = some c ∧ d ≠ c ∧ d ≠ re ∧ c ≠ re ∧ d ∈ equity ∧ c ∈ equity
 
-/-- Judgment: an Owner's Draw account with a positive (credit) balance must be
-confirmed before it is saved, since a positive balance is unusual for a draw
-account and suggests the wrong account was picked. Ruled by the owner of this
-repo, 2026-11-15. -/
-abbrev drawNeedsConfirmation (bal : Int) : Prop := bal > 0
-
-inductive Problem where
-  | ok | missing | same | retainedEarnings | notEquity | unconfirmedPositiveDraw
-  deriving DecidableEq, Repr
-
-/-- What the setup page says about a selection, checked in this order. -/
-def accept (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ) (drawBal : Int)
-    (confirmed : Bool) : Problem :=
-  match draw, cap with
-  | some d, some c =>
-    if d = c then .same
-    else if d = re ∨ c = re then .retainedEarnings
-    else if d ∉ equity ∨ c ∉ equity then .notEquity
-    else if drawNeedsConfirmation drawBal ∧ confirmed = false then .unconfirmedPositiveDraw
-    else .ok
-  | _, _ => .missing
-
 /-- S1: a selection is saved exactly when the accounts are separate equity
 accounts and any positive draw balance has been confirmed. -/
 theorem accept_ok_iff (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ) (drawBal : Int)
@@ -343,5 +297,373 @@ theorem acceptSpec_unique (draw cap : Option ℕ) (equity : List ℕ) (re : ℕ)
   · exact (r2.2 (r1.1 rfl)).symm
   · exact (n2.2 (n1.1 rfl)).symm
   · exact (u2.2 (u1.1 rfl)).symm
+
+/-! ## The journal lines are Pacioli's entries -/
+
+/-- A journal line as a Pacioli entry. -/
+def Line.toEntry (l : Line) : E :=
+  ⟨l.acct, (), l.cents,
+    match l.side with
+    | .debit => .debit
+    | .credit => .credit,
+   ()⟩
+
+/-- L1: the reclassification lines are exactly `reclassEntries`. -/
+theorem lines_reclassify (a : ℕ) :
+    (lines (.reclassify a)).map Line.toEntry = reclassEntries a := by
+  simp [lines, Line.toEntry, reclassEntries]
+
+/-- L2: with a Paid-In Capital amount, the closing lines are exactly `closingEntries`. -/
+theorem lines_post_with_capital (a b : ℕ) (h : 0 < b) :
+    (lines (.post a b)).map Line.toEntry = closingEntries a b := by
+  have hb : b ≠ 0 := by omega
+  simp [lines, hb, Line.toEntry, closingEntries]
+
+/-- L3: with none, they are `closingEntries` without its Paid-In Capital line. -/
+theorem lines_post_without_capital (a : ℕ) :
+    (lines (.post a 0)).map Line.toEntry =
+      (closingEntries a 0).filter (fun e => decide (e.account ≠ .paidInCapital)) := by
+  simp [lines, Line.toEntry, closingEntries]
+
+/-- L4: whatever the outcome, its lines are the entries of a Pacioli `Transaction`, so
+they balance. -/
+theorem lines_form_transaction (o : Outcome) :
+    ∃ t : Transaction Acct Unit ℕ Unit, t.entries = (lines o).map Line.toEntry := by
+  cases o with
+  | nothing =>
+    exact ⟨⟨[], by intro c; simp [totalDebits, totalCredits]⟩, by simp [lines]⟩
+  | insufficient =>
+    exact ⟨⟨[], by intro c; simp [totalDebits, totalCredits]⟩, by simp [lines]⟩
+  | reclassify a => exact ⟨reclassTxn a, (lines_reclassify a).symm⟩
+  | post a b =>
+    by_cases hb : b = 0
+    · subst hb
+      refine ⟨⟨(lines (.post a 0)).map Line.toEntry, ?_⟩, rfl⟩
+      intro c; cases c
+      simp [lines, Line.toEntry, totalDebits, totalCredits]
+    · exact ⟨closingTxn a b, (lines_post_with_capital a b (by omega)).symm⟩
+
+/-- L5: whatever the outcome, posting its lines leaves total equity unchanged. Depends
+on the judgment `classify`. -/
+theorem lines_equity_unchanged (o : Outcome) :
+    claimIncrease classify () ((lines o).map Line.toEntry)
+      = claimDecrease classify () ((lines o).map Line.toEntry) := by
+  obtain ⟨t, ht⟩ := lines_form_transaction o
+  rw [← ht]
+  exact transaction_equity_unchanged t
+
+/-! ## Amount text -/
+
+/-- The text after the whole digits: nothing, or `.` and the decimal digits. -/
+def fracText : Option (List Char) → List Char
+  | none => []
+  | some d => '.' :: d
+
+/-- The cents of the unsigned amount: whole digits times 100, plus the decimal digits
+(`.5` is 50 cents, `.05` is 5). -/
+def magnitude (whole : List Char) (frac : Option (List Char)) : Nat :=
+  digitsVal whole * 100 +
+    (match frac with
+     | none => 0
+     | some d => digitsVal d * (if d.length = 1 then 10 else 1))
+
+/-- The text of an amount: an optional `-`, the whole digits, then the decimal part. -/
+def amountText (neg : Bool) (whole : List Char) (frac : Option (List Char)) : List Char :=
+  (if neg then ['-'] else []) ++ (whole ++ fracText frac)
+
+/-- The cents that text spells, negated after a `-`. -/
+def amountCents (neg : Bool) (whole : List Char) (frac : Option (List Char)) : Int :=
+  if neg then -(magnitude whole frac : Int) else (magnitude whole frac : Int)
+
+/-- The plain format QuickBooks writes: blank (0), or `-`? digits (`.` one or two
+digits)?, ASCII digits only. `v` is its value in cents. -/
+def PlainAmount (cs : List Char) (v : Int) : Prop :=
+  (cs = [] ∧ v = 0) ∨
+  ∃ (neg : Bool) (whole : List Char) (frac : Option (List Char)),
+    Digits whole ∧ (∀ d, frac = some d → Digits d ∧ d.length ≤ 2) ∧
+    cs = amountText neg whole frac ∧ v = amountCents neg whole frac
+
+/-- Sub-cent text: the plain shape but with three or more decimal digits. -/
+def SubCentAmount (cs : List Char) : Prop :=
+  ∃ (neg : Bool) (whole d : List Char),
+    Digits whole ∧ Digits d ∧ 2 < d.length ∧ cs = amountText neg whole (some d)
+
+/-- A0a: the parser's digits are exactly the ASCII characters `0` to `9`, so no other
+script's digits (Arabic-Indic, full-width, ...) are read. -/
+theorem isDigit_iff (c : Char) : isDigit c = true ↔ ('0' ≤ c ∧ c ≤ '9') := by
+  unfold isDigit
+  rw [decide_eq_true_iff, Char.le_def, Char.le_def, UInt32.le_iff_toNat_le, UInt32.le_iff_toNat_le]
+  exact Iff.rfl
+
+
+theorem digitsVal_foldl (ds : List Char) (acc : Nat) :
+    ds.foldl (fun acc c => acc * 10 + (c.toNat - 48)) acc =
+      acc * 10 ^ ds.length + digitsVal ds := by
+  induction ds generalizing acc with
+  | nil => simp [digitsVal]
+  | cons c ds ih =>
+    have h1 := ih (acc * 10 + (c.toNat - 48))
+    have h2 := ih (c.toNat - 48)
+    simp only [List.foldl_cons, List.length_cons, digitsVal, Nat.zero_mul, Nat.zero_add] at *
+    rw [h1, h2, Nat.pow_succ, Nat.add_mul, Nat.mul_assoc, Nat.mul_comm (10 ^ ds.length) 10, Nat.add_assoc]
+
+
+/-- A0b: a digit string spells its number place by place: the first digit counts
+for its place value, and the rest spell what remains. -/
+theorem digitsVal_cons (c : Char) (ds : List Char) :
+    digitsVal (c :: ds) = (c.toNat - 48) * 10 ^ ds.length + digitsVal ds := by
+  have := digitsVal_foldl ds (c.toNat - 48)
+  simpa [digitsVal] using this
+
+/-- `splitDigits` returns a split of the text: the digits, then a rest that does not
+start with a digit. -/
+theorem splitDigits_spec (cs : List Char) :
+    (splitDigits cs).1 ++ (splitDigits cs).2 = cs ∧
+    (∀ c ∈ (splitDigits cs).1, isDigit c = true) ∧
+    (∀ c r, (splitDigits cs).2 = c :: r → isDigit c = false) := by
+  induction cs with
+  | nil => simp [splitDigits]
+  | cons c cs ih =>
+    unfold splitDigits
+    by_cases h : isDigit c = true
+    · simp only [h, if_true]
+      obtain ⟨i1, i2, i3⟩ := ih
+      refine ⟨by simp [i1], ?_, i3⟩
+      intro x hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact h
+      · exact i2 x hx
+    · simp [h]
+
+/-- Conversely, digits followed by a rest that does not start with a digit split
+there. -/
+theorem splitDigits_append (w r : List Char) (hw : ∀ c ∈ w, isDigit c = true)
+    (hr : ∀ c r', r = c :: r' → isDigit c = false) : splitDigits (w ++ r) = (w, r) := by
+  induction w with
+  | nil =>
+    cases r with
+    | nil => simp [splitDigits]
+    | cons c r' => simp [splitDigits, hr c r' rfl]
+  | cons c w ih =>
+    have hc : isDigit c = true := hw c (by simp)
+    have := ih (fun x hx => hw x (by simp [hx]))
+    simp [splitDigits, hc, this]
+
+theorem fracText_head (frac : Option (List Char)) :
+    ∀ c r, fracText frac = c :: r → isDigit c = false := by
+  intro c r h
+  cases frac with
+  | none => simp [fracText] at h
+  | some d =>
+    simp [fracText] at h
+    obtain ⟨rfl, -⟩ := h
+    decide
+
+/-- What `parseMagnitude` accepts. -/
+theorem parseMagnitude_ok_iff (cs : List Char) (n : Nat) :
+    parseMagnitude cs = .ok n ↔
+      ∃ (whole : List Char) (frac : Option (List Char)),
+        Digits whole ∧ (∀ d, frac = some d → Digits d ∧ d.length ≤ 2) ∧
+        cs = whole ++ fracText frac ∧ n = magnitude whole frac := by
+  constructor
+  · intro h
+    obtain ⟨hcat, hdig, hnd⟩ := splitDigits_spec cs
+    unfold parseMagnitude at h
+    generalize hp : splitDigits cs = p at *
+    obtain ⟨w, r⟩ := p
+    simp only at *
+    by_cases hw : w = []
+    · simp [hw] at h
+    · cases r with
+      | nil =>
+        simp [hw] at h
+        refine ⟨w, none, ⟨hw, hdig⟩, by simp, by simpa [fracText] using hcat.symm, ?_⟩
+        simp [magnitude, ← h]
+      | cons c r =>
+        have hc := hnd c r rfl
+        by_cases hdot : c = '.'
+        · subst hdot
+          by_cases hd : Digits r
+          · by_cases h1 : r.length = 1
+            · simp [hw, hd, h1] at h
+              refine ⟨w, some r, ⟨hw, hdig⟩, ?_, by simpa [fracText] using hcat.symm, ?_⟩
+              · intro d hd'; cases hd'; exact ⟨hd, by omega⟩
+              · simp [magnitude, h1, ← h]
+            · by_cases h2 : r.length = 2
+              · simp [hw, hd, h2] at h
+                refine ⟨w, some r, ⟨hw, hdig⟩, ?_, by simpa [fracText] using hcat.symm, ?_⟩
+                · intro d hd'; cases hd'; exact ⟨hd, by omega⟩
+                · simp [magnitude, h1, ← h]
+              · simp [hw, hd, h1, h2] at h
+          · simp [hw, hd] at h
+        · simp [hw, hdot] at h
+  · rintro ⟨whole, frac, ⟨hne, hdig⟩, hfrac, rfl, rfl⟩
+    have hs := splitDigits_append whole (fracText frac) hdig (fracText_head frac)
+    unfold parseMagnitude
+    rw [hs]
+    cases frac with
+    | none => simp [hne, fracText, magnitude]
+    | some d =>
+      obtain ⟨⟨hdne, hddig⟩, hlen⟩ := hfrac d rfl
+      have hdd : Digits d := ⟨hdne, hddig⟩
+      have hl : d.length ≠ 0 := fun h => hdne (List.length_eq_zero_iff.1 h)
+      by_cases h1 : d.length = 1
+      · simp [hne, fracText, hdd, h1, magnitude]
+      · have h2 : d.length = 2 := by omega
+        simp [hne, fracText, hdd, h2, magnitude]
+
+/-- What `parseMagnitude` refuses as sub-cent. -/
+theorem parseMagnitude_subCent_iff (cs : List Char) :
+    parseMagnitude cs = .error .subCent ↔
+      ∃ (whole d : List Char), Digits whole ∧ Digits d ∧ 2 < d.length ∧
+        cs = whole ++ fracText (some d) := by
+  constructor
+  · intro h
+    obtain ⟨hcat, hdig, hnd⟩ := splitDigits_spec cs
+    unfold parseMagnitude at h
+    generalize hp : splitDigits cs = p at *
+    obtain ⟨w, r⟩ := p
+    simp only at *
+    by_cases hw : w = []
+    · simp [hw] at h
+    · cases r with
+      | nil => simp [hw] at h
+      | cons c r =>
+        by_cases hdot : c = '.'
+        · subst hdot
+          by_cases hd : Digits r
+          · by_cases h1 : r.length = 1
+            · simp [hw, hd, h1] at h
+            · by_cases h2 : r.length = 2
+              · simp [hw, hd, h2] at h
+              · have hl : r.length ≠ 0 := fun h0 => hd.1 (List.length_eq_zero_iff.1 h0)
+                exact ⟨w, r, ⟨hw, hdig⟩, hd, by omega, by simpa [fracText] using hcat.symm⟩
+          · simp [hw, hd] at h
+        · simp [hw, hdot] at h
+  · rintro ⟨whole, d, ⟨hne, hdig⟩, hd, hlen, rfl⟩
+    have hs := splitDigits_append whole (fracText (some d)) hdig (fracText_head (some d))
+    unfold parseMagnitude
+    rw [hs]
+    have h1 : d.length ≠ 1 := by omega
+    have h2 : d.length ≠ 2 := by omega
+    simp [hne, fracText, hd, h1, h2]
+
+theorem parseAmount_neg (rest : List Char) :
+    parseAmount ('-' :: rest) = (parseMagnitude rest).map fun n => -(n : Int) := rfl
+
+theorem parseAmount_unsigned (c : Char) (tl : List Char) (hc : c ≠ '-') :
+    parseAmount (c :: tl) = (parseMagnitude (c :: tl)).map fun n => (n : Int) := by
+  simp [parseAmount, hc]
+
+/-- A1: the parser accepts exactly the plain format and returns its value in cents. -/
+theorem parseAmount_ok_iff (cs : List Char) (v : Int) :
+    parseAmount cs = .ok v ↔ PlainAmount cs v := by
+  constructor
+  · intro h
+    cases cs with
+    | nil =>
+      simp [parseAmount] at h
+      exact Or.inl ⟨rfl, h.symm⟩
+    | cons c tl =>
+      by_cases hc : c = '-'
+      · subst hc
+        rw [parseAmount_neg] at h
+        cases hm : parseMagnitude tl with
+        | error e => simp [hm, Except.map] at h
+        | ok n =>
+          simp [hm, Except.map] at h
+          obtain ⟨whole, frac, hw, hf, htl, hn⟩ := (parseMagnitude_ok_iff tl n).1 hm
+          exact Or.inr ⟨true, whole, frac, hw, hf, by simp [amountText, htl],
+            by simp [amountCents, ← hn, ← h]⟩
+      · rw [parseAmount_unsigned c tl hc] at h
+        cases hm : parseMagnitude (c :: tl) with
+        | error e => simp [hm, Except.map] at h
+        | ok n =>
+          simp [hm, Except.map] at h
+          obtain ⟨whole, frac, hw, hf, htl, hn⟩ := (parseMagnitude_ok_iff _ n).1 hm
+          exact Or.inr ⟨false, whole, frac, hw, hf, by simp [amountText, htl],
+            by simp [amountCents, ← hn, ← h]⟩
+  · rintro (⟨rfl, rfl⟩ | ⟨neg, whole, frac, hw, hf, rfl, rfl⟩)
+    · rfl
+    · have hm := (parseMagnitude_ok_iff (whole ++ fracText frac) (magnitude whole frac)).2
+        ⟨whole, frac, hw, hf, rfl, rfl⟩
+      cases neg
+      · obtain ⟨hne, hdig⟩ := hw
+        cases whole with
+        | nil => exact absurd rfl hne
+        | cons c tl =>
+          have hc : c ≠ '-' := by
+            have := hdig c (by simp)
+            intro h; subst h; simp [isDigit] at this
+          simp only [amountText, amountCents, List.cons_append, List.nil_append, Bool.false_eq_true,
+            if_false] at hm ⊢
+          rw [parseAmount_unsigned c _ hc]
+          simp_all [Except.map]
+      · simp only [amountText, amountCents, if_true, List.singleton_append]
+        rw [parseAmount_neg, hm]
+        rfl
+
+/-- A2: it refuses with `subCent` exactly the sub-cent text. -/
+theorem parseAmount_subCent_iff (cs : List Char) :
+    parseAmount cs = .error .subCent ↔ SubCentAmount cs := by
+  constructor
+  · intro h
+    cases cs with
+    | nil => simp [parseAmount] at h
+    | cons c tl =>
+      by_cases hc : c = '-'
+      · subst hc
+        rw [parseAmount_neg] at h
+        cases hm : parseMagnitude tl with
+        | ok n => simp [hm, Except.map] at h
+        | error e =>
+          simp [hm, Except.map] at h
+          subst h
+          obtain ⟨whole, d, hw, hd, hl, htl⟩ := (parseMagnitude_subCent_iff tl).1 hm
+          exact ⟨true, whole, d, hw, hd, hl, by simp [amountText, fracText, htl]⟩
+      · rw [parseAmount_unsigned c tl hc] at h
+        cases hm : parseMagnitude (c :: tl) with
+        | ok n => simp [hm, Except.map] at h
+        | error e =>
+          simp [hm, Except.map] at h
+          subst h
+          obtain ⟨whole, d, hw, hd, hl, htl⟩ := (parseMagnitude_subCent_iff _).1 hm
+          exact ⟨false, whole, d, hw, hd, hl, by simp [amountText, fracText, htl]⟩
+  · rintro ⟨neg, whole, d, hw, hd, hl, rfl⟩
+    have hm := (parseMagnitude_subCent_iff (whole ++ fracText (some d))).2 ⟨whole, d, hw, hd, hl, rfl⟩
+    cases neg
+    · obtain ⟨hne, hdig⟩ := hw
+      cases whole with
+      | nil => exact absurd rfl hne
+      | cons c tl =>
+        have hc : c ≠ '-' := by
+          have := hdig c (by simp)
+          intro h; subst h; simp [isDigit] at this
+        simp only [amountText, List.cons_append, List.nil_append, Bool.false_eq_true,
+          if_false] at hm ⊢
+        rw [parseAmount_unsigned c _ hc]
+        simp_all [Except.map]
+    · simp only [amountText, if_true, List.singleton_append]
+      rw [parseAmount_neg, hm]
+      rfl
+
+/-- A3: it refuses with `format` exactly what is neither plain nor sub-cent. -/
+theorem parseAmount_format_iff (cs : List Char) :
+    parseAmount cs = .error .format ↔
+      ((¬ ∃ v, PlainAmount cs v) ∧ ¬ SubCentAmount cs) := by
+  constructor
+  · intro h
+    refine ⟨fun ⟨v, hv⟩ => ?_, fun hs => ?_⟩
+    · have := (parseAmount_ok_iff cs v).2 hv
+      rw [h] at this; cases this
+    · have := (parseAmount_subCent_iff cs).2 hs
+      rw [h] at this; cases this
+  · rintro ⟨h1, h2⟩
+    cases h : parseAmount cs with
+    | ok v => exact absurd ⟨v, (parseAmount_ok_iff cs v).1 h⟩ h1
+    | error e =>
+      cases e
+      · exact absurd ((parseAmount_subCent_iff cs).1 h) h2
+      · rfl
 
 end QboSoleClose

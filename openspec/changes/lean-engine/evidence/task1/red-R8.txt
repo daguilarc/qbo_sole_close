@@ -1,0 +1,13 @@
+✔ [660/662] Built QboRule (365ms)
+✖ [661/662] Building QboSoleClose (1.9s)
+trace: .> LEAN_PATH=/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Cli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/batteries/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Qq/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/aesop/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/proofwidgets/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/importGraph/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/plausible/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/mathlib/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/pacioli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean /Users/diegoaguilar-canabal/.elan/toolchains/leanprover--lean4---v4.32.0/bin/lean /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/QboSoleClose.lean -o /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.olean -i /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.ilean -c /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.c --setup /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.setup.json --json
+error: QboSoleClose.lean:396:2: Type mismatch
+  Iff.rfl
+has type
+  ?m.23 ↔ ?m.23
+but is expected to have type
+  48 ≤ c.toNat ∧ c.toNat ≤ 58 ↔ '0'.val.toNat ≤ c.val.toNat ∧ c.val.toNat ≤ '9'.val.toNat
+error: Lean exited with code 1
+Some required targets logged failures:
+- QboSoleClose
+error: build failed

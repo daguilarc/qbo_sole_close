@@ -1,0 +1,10 @@
+✔ [660/662] Built QboRule (461ms)
+✖ [661/662] Building QboSoleClose (5.7s)
+trace: .> LEAN_PATH=/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Cli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/batteries/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Qq/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/aesop/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/proofwidgets/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/importGraph/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/plausible/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/mathlib/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/pacioli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean /Users/diegoaguilar-canabal/.elan/toolchains/leanprover--lean4---v4.32.0/bin/lean /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/QboSoleClose.lean -o /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.olean -i /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.ilean -c /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.c --setup /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.setup.json --json
+error: QboSoleClose.lean:313:67: unsolved goals
+a : ℕ
+⊢ False
+error: Lean exited with code 1
+Some required targets logged failures:
+- QboSoleClose
+error: build failed

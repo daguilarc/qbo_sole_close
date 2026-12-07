@@ -1,0 +1,261 @@
+✔ [660/662] Built QboRule (584ms)
+✖ [661/662] Building QboSoleClose (2.0s)
+trace: .> LEAN_PATH=/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Cli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/batteries/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Qq/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/aesop/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/proofwidgets/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/importGraph/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/plausible/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/mathlib/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/pacioli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean /Users/diegoaguilar-canabal/.elan/toolchains/leanprover--lean4---v4.32.0/bin/lean /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/QboSoleClose.lean -o /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.olean -i /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.ilean -c /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.c --setup /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.setup.json --json
+error: QboSoleClose.lean:464:14: unsolved goals
+case pos.refine_2
+cs : List Char
+n : ℕ
+w : List Char
+hdig : ∀ c ∈ w, isDigit c = true
+hw : ¬w = []
+r : List Char
+hp : splitDigits cs = (w, '.' :: r)
+hcat : w ++ '.' :: r = cs
+hnd : ∀ (c : Char) (r_1 : List Char), '.' :: r = c :: r_1 → isDigit c = false
+hc : isDigit '.' = false
+hd : Digits r
+h1 : r.length = 1
+h : (if r = [] then Except.error AmountError.format else Except.ok (digitsVal w * 100 + digitsVal r * 10)) = Except.ok n
+⊢ n = digitsVal w * 100 + digitsVal r * 10
+error: QboSoleClose.lean:469:16: unsolved goals
+case pos.refine_2
+cs : List Char
+n : ℕ
+w : List Char
+hdig : ∀ c ∈ w, isDigit c = true
+hw : ¬w = []
+r : List Char
+hp : splitDigits cs = (w, '.' :: r)
+hcat : w ++ '.' :: r = cs
+hnd : ∀ (c : Char) (r_1 : List Char), '.' :: r = c :: r_1 → isDigit c = false
+hc : isDigit '.' = false
+hd : Digits r
+h1 : ¬r.length = 1
+h2 : r.length = 2
+h : (if r = [] then Except.error AmountError.format else Except.ok (digitsVal w * 100 + digitsVal r)) = Except.ok n
+⊢ n = digitsVal w * 100 + digitsVal r
+error: QboSoleClose.lean:470:14: unsolved goals
+case neg
+cs : List Char
+n : ℕ
+w : List Char
+hdig : ∀ c ∈ w, isDigit c = true
+hw : ¬w = []
+r : List Char
+hp : splitDigits cs = (w, '.' :: r)
+hcat : w ++ '.' :: r = cs
+hnd : ∀ (c : Char) (r_1 : List Char), '.' :: r = c :: r_1 → isDigit c = false
+hc : isDigit '.' = false
+hd : Digits r
+h1 : ¬r.length = 1
+h2 : ¬r.length = 2
+h : (if r = [] then Except.error AmountError.format else Except.error AmountError.subCent) = Except.ok n
+⊢ ∃ whole frac,
+    Digits whole ∧
+      (∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 2) ∧
+        cs = whole ++ fracText frac ∧ n = magnitude whole frac
+error: QboSoleClose.lean:471:10: unsolved goals
+case neg
+cs : List Char
+n : ℕ
+w : List Char
+hdig : ∀ c ∈ w, isDigit c = true
+hw : ¬w = []
+r : List Char
+hp : splitDigits cs = (w, '.' :: r)
+hcat : w ++ '.' :: r = cs
+hnd : ∀ (c : Char) (r_1 : List Char), '.' :: r = c :: r_1 → isDigit c = false
+hc : isDigit '.' = false
+hd : ¬Digits r
+h :
+  (if r = [] then Except.error AmountError.format
+    else
+      if r.length = 1 then Except.ok (digitsVal w * 100 + digitsVal r * 10)
+      else if r.length = 2 then Except.ok (digitsVal w * 100 + digitsVal r) else Except.error AmountError.subCent) =
+    Except.ok n
+⊢ ∃ whole frac,
+    Digits whole ∧
+      (∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 2) ∧
+        cs = whole ++ fracText frac ∧ n = magnitude whole frac
+error: QboSoleClose.lean:484:6: unsolved goals
+case pos
+whole : List Char
+hne : whole ≠ []
+hdig : ∀ c ∈ whole, isDigit c = true
+d : List Char
+hfrac : ∀ (d_1 : List Char), some d = some d_1 → Digits d_1 ∧ d_1.length ≤ 2
+hs : splitDigits (whole ++ fracText (some d)) = (whole, fracText (some d))
+hlen : d.length ≤ 2
+hdne : d ≠ []
+hddig : ∀ c ∈ d, isDigit c = true
+hdd : Digits d
+hl : d.length ≠ 0
+h1 : d.length = 1
+⊢ ¬d = []
+error: QboSoleClose.lean:485:6: unsolved goals
+case neg
+whole : List Char
+hne : whole ≠ []
+hdig : ∀ c ∈ whole, isDigit c = true
+d : List Char
+hfrac : ∀ (d_1 : List Char), some d = some d_1 → Digits d_1 ∧ d_1.length ≤ 2
+hs : splitDigits (whole ++ fracText (some d)) = (whole, fracText (some d))
+hlen : d.length ≤ 2
+hdne : d ≠ []
+hddig : ∀ c ∈ d, isDigit c = true
+hdd : Digits d
+hl : d.length ≠ 0
+h1 : ¬d.length = 1
+h2 : d.length = 2
+⊢ ¬d = []
+warning: QboSoleClose.lean:461:24: This simp argument is unused:
+  hd
+
+Hint: Omit it from the simp argument list.
+  simp [hw, hd̵,̵ ̵h̵1] at h
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:464:37: This simp argument is unused:
+  ← h
+
+Hint: Omit it from the simp argument list.
+  simp [magnitude, h1,̵ ̵←̵ ̵h̵]
+
+Note: Simp arguments with `←` have the additional effect of removing the other direction from the simp set, even if the simp argument itself is unused. If the hint above does not work, try replacing `←` with `-` to only get that effect and silence this warning.
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:466:26: This simp argument is unused:
+  hd
+
+Hint: Omit it from the simp argument list.
+  simp [hw, hd̵,̵ ̵h̵2] at h
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:469:39: This simp argument is unused:
+  ← h
+
+Hint: Omit it from the simp argument list.
+  simp [magnitude, h1,̵ ̵←̵ ̵h̵]
+
+Note: Simp arguments with `←` have the additional effect of removing the other direction from the simp set, even if the simp argument itself is unused. If the hint above does not work, try replacing `←` with `-` to only get that effect and silence this warning.
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:470:26: This simp argument is unused:
+  hd
+
+Hint: Omit it from the simp argument list.
+  simp [hw, hd̵,̵ ̵h̵1, h2] at h
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:471:22: This simp argument is unused:
+  hd
+
+Hint: Omit it from the simp argument list.
+  simp [hw,̵ ̵h̵d̵] at h
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:484:29: This simp argument is unused:
+  hdd
+
+Hint: Omit it from the simp argument list.
+  simp [hne, fracText, hd̵d̵,̵ ̵h̵1, magnitude]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:486:29: This simp argument is unused:
+  hdd
+
+Hint: Omit it from the simp argument list.
+  simp [hne, fracText, hd̵d̵,̵ ̵h̵2, magnitude]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+error: QboSoleClose.lean:509:12: unsolved goals
+case pos
+cs w : List Char
+hdig : ∀ c ∈ w, isDigit c = true
+hw : ¬w = []
+r : List Char
+hp : splitDigits cs = (w, '.' :: r)
+hcat : w ++ '.' :: r = cs
+hnd : ∀ (c : Char) (r_1 : List Char), '.' :: r = c :: r_1 → isDigit c = false
+hd : Digits r
+h1 : r.length = 1
+h :
+  (if r = [] then Except.error AmountError.format else Except.ok (digitsVal w * 100 + digitsVal r * 10)) =
+    Except.error AmountError.subCent
+⊢ ∃ whole d, Digits whole ∧ Digits d ∧ 2 < d.length ∧ cs = whole ++ fracText (some d)
+error: QboSoleClose.lean:511:14: unsolved goals
+case pos
+cs w : List Char
+hdig : ∀ c ∈ w, isDigit c = true
+hw : ¬w = []
+r : List Char
+hp : splitDigits cs = (w, '.' :: r)
+hcat : w ++ '.' :: r = cs
+hnd : ∀ (c : Char) (r_1 : List Char), '.' :: r = c :: r_1 → isDigit c = false
+hd : Digits r
+h1 : ¬r.length = 1
+h2 : r.length = 2
+h :
+  (if r = [] then Except.error AmountError.format else Except.ok (digitsVal w * 100 + digitsVal r)) =
+    Except.error AmountError.subCent
+⊢ ∃ whole d, Digits whole ∧ Digits d ∧ 2 < d.length ∧ cs = whole ++ fracText (some d)
+error: QboSoleClose.lean:514:10: unsolved goals
+case neg
+cs w : List Char
+hdig : ∀ c ∈ w, isDigit c = true
+hw : ¬w = []
+r : List Char
+hp : splitDigits cs = (w, '.' :: r)
+hcat : w ++ '.' :: r = cs
+hnd : ∀ (c : Char) (r_1 : List Char), '.' :: r = c :: r_1 → isDigit c = false
+hd : ¬Digits r
+h :
+  (if r = [] then Except.error AmountError.format
+    else
+      if r.length = 1 then Except.ok (digitsVal w * 100 + digitsVal r * 10)
+      else if r.length = 2 then Except.ok (digitsVal w * 100 + digitsVal r) else Except.error AmountError.subCent) =
+    Except.error AmountError.subCent
+⊢ ∃ whole d, Digits whole ∧ Digits d ∧ 2 < d.length ∧ cs = whole ++ fracText (some d)
+error: QboSoleClose.lean:516:2: unsolved goals
+case mpr
+whole d : List Char
+hne : whole ≠ []
+hdig : ∀ c ∈ whole, isDigit c = true
+hd : Digits d
+hlen : 2 < d.length
+hs : splitDigits (whole ++ fracText (some d)) = (whole, fracText (some d))
+h1 : d.length ≠ 1
+h2 : d.length ≠ 2
+⊢ ¬d = []
+warning: QboSoleClose.lean:509:24: This simp argument is unused:
+  hd
+
+Hint: Omit it from the simp argument list.
+  simp [hw, hd̵,̵ ̵h̵1] at h
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:511:26: This simp argument is unused:
+  hd
+
+Hint: Omit it from the simp argument list.
+  simp [hw, hd̵,̵ ̵h̵2] at h
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:514:22: This simp argument is unused:
+  hd
+
+Hint: Omit it from the simp argument list.
+  simp [hw,̵ ̵h̵d̵] at h
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: QboSoleClose.lean:522:25: This simp argument is unused:
+  hd
+
+Hint: Omit it from the simp argument list.
+  simp [hne, fracText, hd̵,̵ ̵h̵1, h2]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+error: Lean exited with code 1
+Some required targets logged failures:
+- QboSoleClose
+error: build failed

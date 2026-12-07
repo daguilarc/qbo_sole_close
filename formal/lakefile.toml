@@ -16,3 +16,12 @@ rev = "06b1e85bd0339fe572dda5793dd7b8be53de7d54"
 
 [[lean_lib]]
 name = "QboSoleClose"
+
+# The runnable part (Lean core only, no Mathlib): the program imports this, and
+# QboSoleClose proves facts about these same definitions.
+[[lean_lib]]
+name = "QboRule"
+
+[[lean_exe]]
+name = "qbo_rule"
+root = "Main"

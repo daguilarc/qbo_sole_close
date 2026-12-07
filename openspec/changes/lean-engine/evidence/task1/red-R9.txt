@@ -1,0 +1,37 @@
+✔ [660/662] Built QboRule (347ms)
+✖ [661/662] Building QboSoleClose (1.9s)
+trace: .> LEAN_PATH=/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Cli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/batteries/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Qq/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/aesop/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/proofwidgets/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/importGraph/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/plausible/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/mathlib/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/pacioli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean /Users/diegoaguilar-canabal/.elan/toolchains/leanprover--lean4---v4.32.0/bin/lean /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/QboSoleClose.lean -o /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.olean -i /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.ilean -c /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.c --setup /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.setup.json --json
+error: QboSoleClose.lean:408:12: Tactic `rewrite` failed: Did not find an occurrence of the pattern
+  List.foldl (fun acc c => acc * 10 + (c.toNat - 48)) (c.toNat - 48) ds
+in the target expression
+  (acc * 10 + (c.toNat - 48)) * 10 ^ ds.length + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) 0 ds =
+    acc * 10 ^ (ds.length + 1) + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) (c.toNat - 48) ds
+
+case cons
+c : Char
+ds : List Char
+ih :
+  ∀ (acc : ℕ),
+    List.foldl (fun acc c => acc * 10 + (c.toNat - 48)) acc ds =
+      acc * 10 ^ ds.length + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) 0 ds
+acc : ℕ
+h1 :
+  List.foldl (fun acc c => acc * 10 + (c.toNat - 48)) (acc * 10 + (c.toNat - 48)) ds =
+    (acc * 10 + (c.toNat - 48)) * 10 ^ ds.length + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) 0 ds
+h2 :
+  List.foldl (fun acc c => acc * 10 + (c.toNat - 48)) (c.toNat - 48) ds =
+    (c.toNat - 48) * 10 ^ ds.length + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) 0 ds
+⊢ (acc * 10 + (c.toNat - 48)) * 10 ^ ds.length + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) 0 ds =
+    acc * 10 ^ (ds.length + 1) + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) (c.toNat - 48) ds
+error: QboSoleClose.lean:416:2: Type mismatch: After simplification, term
+  this
+ has type
+  List.foldl (fun acc c => acc * 10 + (c.toNat - 48)) (c.toNat - 48) ds =
+    (c.toNat - 48) * 10 ^ ds.length + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) 0 ds
+but is expected to have type
+  List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) (c.toNat - 48) ds =
+    (c.toNat - 48) * 10 ^ ds.length + List.foldl (fun acc c => acc * 11 + (c.toNat - 48)) 0 ds
+error: Lean exited with code 1
+Some required targets logged failures:
+- QboSoleClose
+error: build failed

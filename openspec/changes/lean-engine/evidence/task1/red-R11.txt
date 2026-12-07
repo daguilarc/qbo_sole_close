@@ -1,0 +1,30 @@
+✖ [661/662] Building QboSoleClose (1.9s)
+trace: .> LEAN_PATH=/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Cli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/batteries/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Qq/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/aesop/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/proofwidgets/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/importGraph/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/plausible/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/mathlib/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/pacioli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean /Users/diegoaguilar-canabal/.elan/toolchains/leanprover--lean4---v4.32.0/bin/lean /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/QboSoleClose.lean -o /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.olean -i /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.ilean -c /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.c --setup /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.setup.json --json
+error: QboSoleClose.lean:576:47: Application type mismatch: The argument
+  hf
+has type
+  ∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 2
+but is expected to have type
+  ∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 3
+in the application
+  And.intro hf
+error: QboSoleClose.lean:584:48: Application type mismatch: The argument
+  hf
+has type
+  ∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 2
+but is expected to have type
+  ∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 3
+in the application
+  And.intro hf
+error: QboSoleClose.lean:589:26: Application type mismatch: The argument
+  hf
+has type
+  ∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 3
+but is expected to have type
+  ∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 2
+in the application
+  And.intro hf
+error: Lean exited with code 1
+Some required targets logged failures:
+- QboSoleClose
+error: build failed

@@ -1,0 +1,36 @@
+✖ [661/662] Building QboSoleClose (1.9s)
+trace: .> LEAN_PATH=/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Cli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/batteries/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/Qq/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/aesop/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/proofwidgets/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/importGraph/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/plausible/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/mathlib/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/packages/pacioli/.lake/build/lib/lean:/Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean /Users/diegoaguilar-canabal/.elan/toolchains/leanprover--lean4---v4.32.0/bin/lean /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/QboSoleClose.lean -o /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.olean -i /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/lib/lean/QboSoleClose.ilean -c /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.c --setup /Users/diegoaguilar-canabal/Desktop/qbo-closing-entry/formal/.lake/build/ir/QboSoleClose.setup.json --json
+error: QboSoleClose.lean:577:12: unsolved goals
+v : ℤ
+tl : List Char
+n : ℕ
+hm : parseMagnitude tl = Except.ok n
+h : -↑n = v
+whole : List Char
+frac : Option (List Char)
+hw : Digits whole
+hf : ∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 2
+htl : tl = whole ++ fracText frac
+hn : n = magnitude whole frac
+⊢ -↑n = ↑n
+error: QboSoleClose.lean:604:8: Tactic `rfl` failed: The left-hand side
+  Except.map (fun n => -n) do
+    let a ← Except.ok (magnitude whole frac)
+    pure ↑a
+is not definitionally equal to the right-hand side
+  Except.ok ↑(magnitude whole frac)
+
+case mpr.inr.true
+whole : List Char
+frac : Option (List Char)
+hw : Digits whole
+hf : ∀ (d : List Char), frac = some d → Digits d ∧ d.length ≤ 2
+hm : parseMagnitude (whole ++ fracText frac) = Except.ok (magnitude whole frac)
+⊢ (Except.map (fun n => -n) do
+      let a ← Except.ok (magnitude whole frac)
+      pure ↑a) =
+    Except.ok ↑(magnitude whole frac)
+error: Lean exited with code 1
+Some required targets logged failures:
+- QboSoleClose
+error: build failed
