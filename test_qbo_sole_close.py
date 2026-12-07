@@ -12,11 +12,10 @@ import shutil
 import subprocess
 import sys
 import unittest
-from decimal import Decimal as D
 from pathlib import Path
 
-from qbo_sole_close import (InsufficientCapitalError, SubCentAmountError, accept,
-                            plan_closing_entry, report_rows)
+from qbo_sole_close import (AmountFormatError, InsufficientCapitalError, SubCentAmountError, accept,
+                            balance, dollars, plan_closing_entry, report_rows, to_cents)
 
 HERE = Path(__file__).resolve().parent
 
@@ -36,35 +35,34 @@ def temp_dir(test):
 class PlanClosingEntryTests(unittest.TestCase):
     # Nagini proves the rule and its journal lines (plan_cents, entry_line in
     # closing_rule.py) for every input in cents. These tests cover the edge Nagini does
-    # not see: converting amounts to cents and back, naming the proved accounts and sides
-    # for QuickBooks, the error's message text, and sub-cent handling.
+    # not see: naming the proved accounts and sides for QuickBooks, the error's message
+    # text, and showing cents as dollars. Amounts here are whole cents (int).
 
     def test_draw_within_retained_earnings_omits_capital_line(self):
-        lines = plan_closing_entry(D("50000.00"), D("-30000.00"), D("10000.00"))
+        lines = plan_closing_entry(5000000, -3000000, 1000000)
         self.assertEqual(as_tuples(lines), [
-            ("retained_earnings", "Debit", D("30000.00")),
-            ("owners_draw", "Credit", D("30000.00")),
+            ("retained_earnings", "Debit", 3000000),
+            ("owners_draw", "Credit", 3000000),
         ])
-        self.assertTrue(all(str(l.amount).endswith(".00") for l in lines))
+        self.assertTrue(all(dollars(l.amount) == "30000.00" for l in lines))
 
     def test_positive_draw_is_reclassified(self):
-        lines = plan_closing_entry(D("5000.00"), D("700.00"), D("10000.00"))
+        lines = plan_closing_entry(500000, 70000, 1000000)
         self.assertEqual(as_tuples(lines), [
-            ("owners_draw", "Debit", D("700.00")),
-            ("paid_in_capital", "Credit", D("700.00")),
+            ("owners_draw", "Debit", 70000),
+            ("paid_in_capital", "Credit", 70000),
         ])
 
     def test_no_draw_plans_nothing(self):
-        self.assertIsNone(plan_closing_entry(D("5000.00"), D("0.00"), D("10000.00")))
+        self.assertIsNone(plan_closing_entry(500000, 0, 1000000))
 
     def test_runs_without_nagini(self):
         # The user's Mac has no Nagini: the script must fall back to its stand-in.
         code = ("import sys; sys.modules['nagini_contracts'] = None\n"
-                "from decimal import Decimal as D\n"
                 "import qbo_sole_close as q\n"
                 "assert not hasattr(sys.modules['nagini_contracts.contracts'], '__file__')\n"
-                "print([(l.role, l.posting, str(l.amount)) for l in "
-                "q.plan_closing_entry(D('20000.00'), D('-30000.00'), D('10000.00'))])")
+                "print([(l.role, l.posting, q.dollars(l.amount)) for l in "
+                "q.plan_closing_entry(q.to_cents('20000.00'), q.to_cents('-30000.00'), q.to_cents('10000.00'))])")
         out = subprocess.run([sys.executable, "-c", code], cwd=HERE, capture_output=True,
                              text=True, check=True).stdout
         self.assertEqual(out.strip(), "[('retained_earnings', 'Debit', '20000.00'), "
@@ -72,34 +70,80 @@ class PlanClosingEntryTests(unittest.TestCase):
                          "('owners_draw', 'Credit', '30000.00')]")
 
     def test_draw_larger_than_retained_earnings_takes_rest_from_capital(self):
-        lines = plan_closing_entry(D("20000.00"), D("-30000.00"), D("10000.00"))
+        lines = plan_closing_entry(2000000, -3000000, 1000000)
         self.assertEqual(as_tuples(lines), [
-            ("retained_earnings", "Debit", D("20000.00")),
-            ("paid_in_capital", "Debit", D("10000.00")),
-            ("owners_draw", "Credit", D("30000.00")),
+            ("retained_earnings", "Debit", 2000000),
+            ("paid_in_capital", "Debit", 1000000),
+            ("owners_draw", "Credit", 3000000),
         ])
 
     def test_shortfall_beyond_capital_raises_and_plans_nothing(self):
         with self.assertRaises(InsufficientCapitalError) as ctx:
-            plan_closing_entry(D("20000.00"), D("-30000.00"), D("5000.00"))
+            plan_closing_entry(2000000, -3000000, 500000)
         self.assertIn("exceeds available capital", str(ctx.exception))
 
     def test_subcent_amounts_are_refused_not_rounded(self):
-        for args in ((D("100.005"), D("-50.00"), D("0.00")),
-                     (D("100.00"), D("-50.005"), D("0.00")),
-                     (D("100.00"), D("-50.00"), D("0.005"))):
+        for text in ("100.005", "-50.005", "0.005", "100.000", "1.00000"):
+            with self.assertRaises(SubCentAmountError) as ctx:
+                to_cents(text)
+            self.assertIn(text, str(ctx.exception))
             with self.assertRaises(SubCentAmountError):
-                plan_closing_entry(*args)
+                balance([("A", "1", text)], {"Id": "1", "Name": "A"})
 
     def test_entry_always_balances(self):
-        cases = [(D("50000"), D("-30000"), D("0")),
-                 (D("20000"), D("-30000"), D("10000")),
-                 (D("0.01"), D("-0.02"), D("0.01"))]
+        cases = [(5000000, -3000000, 0),
+                 (2000000, -3000000, 1000000),
+                 (1, -2, 1)]
         for re_, draw, pic in cases:
             lines = plan_closing_entry(re_, draw, pic)
             debits = sum(l.amount for l in lines if l.posting == "Debit")
             credits = sum(l.amount for l in lines if l.posting == "Credit")
             self.assertEqual(debits, credits, (re_, draw, pic))
+
+
+class AmountTextTests(unittest.TestCase):
+    """Balance Sheet amount text becomes whole cents only in the form QuickBooks writes."""
+
+    ACCEPTED = [("100.00", 10000), ("100.5", 10050), ("100", 10000), ("-5.00", -500),
+                ("-0", 0), ("-0.00", 0), ("0", 0), ("0.01", 1), ("-0.05", -5), ("00012.30", 1230),
+                ("1234567.89", 123456789), ("", 0), (None, 0)]
+    REFUSED_FORMAT = ["1e2", "1E2", "1.0e0", "NaN", "-NaN", "sNaN", "Infinity", "-Infinity", "inf",
+                      "1_000.00", "1,000.00", "$100.00", " 100.00", "100.00 ", "100.00\n", " ",
+                      "+100.00", "100.", "-.5", ".5", "(100.00)", "0x10", "--5", "-", ".",
+                      "\u0663\u0663.\u0660\u0660", "\uff11\uff10\uff10", "\u0661\u0660\u0660.\u0660\u0660",
+                      "1\u066b50", "\u2212100.00", 100.5, 100]
+
+    def test_accepted_forms_give_exact_cents(self):
+        for text, cents in self.ACCEPTED:
+            with self.subTest(text=text):
+                self.assertEqual(to_cents(text), cents)
+                self.assertIs(type(to_cents(text)), int)
+                self.assertEqual(balance([("A", "1", text)], {"Id": "1", "Name": "A"}), cents)
+
+    def test_other_forms_are_refused_naming_the_amount(self):
+        for text in self.REFUSED_FORMAT:
+            with self.subTest(text=text):
+                with self.assertRaises(AmountFormatError) as ctx:
+                    to_cents(text)
+                self.assertIn(repr(text), str(ctx.exception))
+                with self.assertRaises(AmountFormatError):
+                    balance([("A", "1", text)], {"Id": "1", "Name": "A"})
+
+    def test_account_missing_from_report_is_zero(self):
+        self.assertEqual(balance([("B", "2", "5.00")], {"Id": "1", "Name": "A"}), 0)
+
+    def test_dollars_shows_cents_as_dollars_and_cents(self):
+        self.assertEqual([dollars(n) for n in (0, 1, -5, 3000000, -3000000, 10050, 123456789)],
+                         ["0.00", "0.01", "-0.05", "30000.00", "-30000.00", "100.50", "1234567.89"])
+
+    def test_dollars_round_trips_every_accepted_amount(self):
+        for cents in list(range(-1000, 1000)) + [10**12 + 7, -(10**12) - 7]:
+            self.assertEqual(to_cents(dollars(cents)), cents)
+
+    def test_posted_float_equals_the_decimal_value_posted_before(self):
+        from decimal import Decimal  # test only: the value the script posted before this change
+        for cents in list(range(-5000, 5000)) + [10**9 + 1, 123456789, 99999999999]:
+            self.assertEqual(cents / 100, float(Decimal(cents).scaleb(-2)))
 
 
 class ReportRowsTests(unittest.TestCase):
@@ -135,7 +179,7 @@ def fake_books(re_, draw, pic):
     return Books({"CompanyName": "Test Co"}, dt.date(2025, 12, 31), dt.date(2026, 1, 1), rows, eq, eq[0])
 
 
-HEAD = "\nCompany: Test Co  |  closing fiscal year ending 2025-12-31\n  Retained Earnings (incl. 0 net income): {}\n  Owner's Draw: {}\n  Paid-In Capital: {}\n"
+HEAD = "\nCompany: Test Co  |  closing fiscal year ending 2025-12-31\n  Retained Earnings (incl. 0.00 net income): {}\n  Owner's Draw: {}\n  Paid-In Capital: {}\n"
 PLAN = ("Planned journal entry CLOSE-2025 dated 2026-01-01:\n"
         "  Debit   Retained Earnings                          5000.00\n"
         "  Debit   Paid-In Capital                            2000.00\n"
@@ -143,7 +187,7 @@ PLAN = ("Planned journal entry CLOSE-2025 dated 2026-01-01:\n"
 
 
 class RunCloseOutputTests(unittest.TestCase):
-    """Output of run_close for each branch, as printed before the setup-page change."""
+    """Output of run_close for each branch (amounts shown as dollars and cents)."""
     def run_close(self, books, existing=()):
         import contextlib, io
         from qbo_sole_close import run_close
@@ -157,18 +201,18 @@ class RunCloseOutputTests(unittest.TestCase):
 
     def test_nothing(self):
         self.assertEqual(self.run_close(fake_books("0", "-30000", "50000")), (
-            HEAD.format("0", "-30000", "50000") + "Nothing to close (retained earnings is zero or "
+            HEAD.format("0.00", "-30000.00", "50000.00") + "Nothing to close (retained earnings is zero or "
             "negative, or there are no owner's draws).\n", None, []))
 
     def test_insufficient(self):
         self.assertEqual(self.run_close(fake_books("20000", "-30000", "5000")), (
-            HEAD.format("20000", "-30000", "5000"),
+            HEAD.format("20000.00", "-30000.00", "5000.00"),
             "ERROR: The Owner's Draw account (30000.00) exceeds available capital (retained earnings "
             "20000.00 + paid-in capital 5000.00). Please check account settings and previous year-end closings.", []))
 
     def test_already_posted(self):
         self.assertEqual(self.run_close(fake_books("5000", "-7000", "10000"), [{"Id": "42"}]), (
-            HEAD.format("5000", "-7000", "10000") + PLAN +
+            HEAD.format("5000.00", "-7000.00", "10000.00") + PLAN +
             "Journal entry CLOSE-2025 already exists (Id 42); not posting again.\n", None, []))
 
     def test_positive_draw_posts_reclassification(self):
@@ -183,9 +227,27 @@ class RunCloseOutputTests(unittest.TestCase):
                           for l in qbo.body["Line"]],
                          [("Debit", "2", 700.0), ("Credit", "3", 700.0)])
 
+    def test_refused_amount_stops_before_posting(self):
+        # A garbled amount anywhere the close reads (an account row or the Net Income row).
+        import contextlib, io
+        from qbo_sole_close import run_close
+        for re_, draw, cap, ni, named in (
+                ("1e2", "-50.00", "0", "0", "1e2"), ("100.00", "-50.00", "0", "NaN", "NaN"),
+                ("100.00", "-50.00", "0", "1.005", "1.005"),
+                ("\uff11\uff10\uff10", "-50.00", "0", "0", "\uff11\uff10\uff10"),
+                ("100.00", "-5e1", "0", "0", "-5e1"), ("100.00", "-50.00", "1,000.00", "0", "1,000.00")):
+            books = fake_books(re_, draw, cap)
+            books.rows[-1] = ("Net Income", None, ni)
+            qbo = FakeQBO()
+            with self.subTest(re_=re_, draw=draw, cap=cap, ni=ni):
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError) as ctx:
+                    run_close(qbo, books, post=True)
+                self.assertIn(named, str(ctx.exception))
+                self.assertEqual(qbo.calls, [])
+
     def test_planned_posts(self):
         self.assertEqual(self.run_close(fake_books("5000", "-7000", "10000")), (
-            HEAD.format("5000", "-7000", "10000") + PLAN +
+            HEAD.format("5000.00", "-7000.00", "10000.00") + PLAN +
             "Posted journal entry CLOSE-2025 (Id 99).\n", None, [("POST", "journalentry")]))
 
 
@@ -204,6 +266,16 @@ class ErrorReportingTests(unittest.TestCase):
         patcher = mock.patch.object(q, "LOG_PATH", self.log)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_refused_amount_ends_with_a_plain_message(self):
+        # The command line names the amount and says nothing was posted, instead of a traceback.
+        with self.mock.patch.object(self.q, "run_command",
+                                    side_effect=self.q.AmountFormatError("Amount '1e2' is not a plain amount.")):
+            with self.assertRaises(SystemExit) as ctx:
+                self.q.main()
+        self.assertIn("'1e2'", ctx.exception.code)
+        self.assertIn("Nothing was posted.", ctx.exception.code)
+        self.assertIn("'1e2'", self.log.read_text())
 
     def test_api_error_includes_intuit_tid(self):
         import email.message, io, time, urllib.error
@@ -731,9 +803,9 @@ class AcceptVerdictNamesTests(unittest.TestCase):
                  (("1", "1", eq, "4", 0, False), "same"),
                  (("4", "2", eq, "4", 0, False), "retained_earnings"),
                  (("1", "5", eq, "4", 0, False), "not_equity"),
-                 (("1", "2", eq, "4", D("0.01"), False), "unconfirmed_positive_draw"),
-                 (("1", "2", eq, "4", D("0.01"), True), "ok"),
-                 (("1", "2", eq, "4", D("-5.00"), False), "ok")]
+                 (("1", "2", eq, "4", 1, False), "unconfirmed_positive_draw"),
+                 (("1", "2", eq, "4", 1, True), "ok"),
+                 (("1", "2", eq, "4", -500, False), "ok")]
         for args, want in cases:
             self.assertEqual(accept(*args), want, args)
 

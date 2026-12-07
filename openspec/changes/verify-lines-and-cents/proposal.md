@@ -35,3 +35,22 @@ Owner's request, 2026-12-01: "yes, send subagents for this", in reply to these t
   text-to-cents conversion can be proved. The conversion's input also reaches further than
   `to_cents`: `balance()` and `close_summary` read the report text. It awaits the owner's
   ruling: tighten the accepted amount format, or drop it.
+
+## Item 2, as ruled (2026-12-06)
+
+Owner: "tighten, yes" — and asked that the script work in whole cents throughout.
+
+Done means:
+- A Balance Sheet amount is accepted only as plain text of the form `-?digits` or
+  `-?digits.d` or `-?digits.dd` (QuickBooks writes two decimals; one or none is accepted
+  too). A blank amount stays 0, as today. Anything else — more than two decimals, exponents,
+  underscores, `NaN`, `Infinity`, commas, currency signs, spaces, non-ASCII digits — stops
+  the script with an error naming the amount, before anything is posted.
+- The text becomes whole cents (an `int`) where it is read from the report (`balance()`,
+  the Net Income sum in `close_summary`). From there on the script carries `int` cents:
+  the rule, the journal lines, the error messages and the posted amounts. Python's
+  `Decimal` is no longer used for amounts. Amounts are shown as dollars and cents (for
+  example `30000.00`) and posted to QuickBooks with the same value as today.
+- Tests are changed to the new types where they relied on `Decimal`; every behaviour they
+  checked is still checked. New tests cover the accepted and refused forms.
+- No change to `closing_rule.py`, the Lean model, or what any entry posts.

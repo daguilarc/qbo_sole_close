@@ -19,8 +19,10 @@ owner withdrew cash):
     Capital (the rest) / Cr Owner's Draw.
   * The rest exceeds Paid-In Capital -> error, nothing posted.
 
-Amounts are whole cents; an amount with sub-cent precision is refused
-(SubCentAmountError), never rounded. The rule itself is plan_cents in
+Amounts are whole cents (int) from the moment they are read. A Balance Sheet amount
+is accepted only as plain text like -12, -12.3 or -12.34 (blank is zero); anything
+else is refused (AmountFormatError, or SubCentAmountError for more than two decimals),
+never rounded or guessed. The rule itself is plan_cents in
 closing_rule.py, which Nagini proves matches the Lean model in formal/.
 
 The entry is dated the first day of the new fiscal year (QuickBooks moves last
@@ -39,6 +41,7 @@ import hmac
 import html
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -48,7 +51,6 @@ import urllib.parse
 import urllib.request
 import webbrowser
 from dataclasses import dataclass
-from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
@@ -96,14 +98,13 @@ MINOR_VERSION = "75"
 SCOPE = "com.intuit.quickbooks.accounting"
 MONTHS = ["January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December"]
-CENT = Decimal("0.01")
 ACCOUNT_ROLES = (("owners_draw", "Owner's Draw"), ("paid_in_capital", "Paid-In Capital"))
 
 
 # ---------------------------------------------------------------- closing rule
 # The rule itself is `plan_cents` in closing_rule.py, over whole cents. Nagini proves it
 # meets the Lean specification `Spec` in formal/QboSoleClose.lean, which only the proved
-# rule `plan` meets. This section converts Balance Sheet amounts to cents and back.
+# rule `plan` meets. This section converts Balance Sheet amounts to whole cents (int) and cents to text.
 
 class InsufficientCapitalError(Exception):
     pass
@@ -113,32 +114,48 @@ class InsufficientCapitalError(Exception):
 class EntryLine:
     role: str      # "retained_earnings" | "paid_in_capital" | "owners_draw"
     posting: str   # "Debit" | "Credit"
-    amount: Decimal
+    amount: int    # whole cents
 
 
-class SubCentAmountError(ValueError):
+class BadAmountError(ValueError):
+    """A Balance Sheet amount the script refuses to read; nothing is posted."""
+
+
+class SubCentAmountError(BadAmountError):
     pass
 
 
+class AmountFormatError(BadAmountError):
+    pass
+
+
+AMOUNT_TEXT = re.compile(r"(-?)([0-9]+)(?:\.([0-9]{1,2}))?")
+SUBCENT_TEXT = re.compile(r"-?[0-9]+\.[0-9]{3,}")
+
+
 def to_cents(amount):
-    """Quantize to whole cents, refusing sub-cent input instead of silently
-    rounding: Balance Sheet amounts are two-decimal strings, so sub-cent
-    precision means bad data, and rounding could mis-post."""
-    d = Decimal(amount)
-    if d != d.quantize(CENT):
-        raise SubCentAmountError(
-            f"Amount {amount} has sub-cent precision; expected at most 2 decimal places.")
-    return d.quantize(CENT)
-
-
-def cents(amount):
-    """Whole cents as an int; exact, since to_cents has refused sub-cent input."""
-    return int(amount * 100)
+    """Balance Sheet amount text to whole cents (int). Blank is 0. Only -?digits, -?digits.d
+    and -?digits.dd are accepted (ASCII digits only); more decimals are refused as sub-cent
+    precision, anything else as a malformed amount. Nothing is rounded or guessed."""
+    if amount is None or amount == "":
+        return 0
+    if not isinstance(amount, str):
+        raise AmountFormatError(f"Amount {amount!r} is not text like 100.00.")
+    m = AMOUNT_TEXT.fullmatch(amount)
+    if not m:
+        if SUBCENT_TEXT.fullmatch(amount):
+            raise SubCentAmountError(
+                f"Amount {amount} has sub-cent precision; expected at most 2 decimal places.")
+        raise AmountFormatError(
+            f"Amount {amount!r} is not a plain amount like 100.00 or -100.00.")
+    sign, whole, frac = m.groups()
+    cents = int(whole) * 100 + int((frac or "").ljust(2, "0"))
+    return -cents if sign else cents
 
 
 def dollars(n):
-    """Cents back to a two-decimal amount (30000 -> 300.00)."""
-    return Decimal(n).scaleb(-2)
+    """Cents as dollars and cents text (30000 -> 300.00, -5 -> -0.05)."""
+    return f"{'-' if n < 0 else ''}{abs(n) // 100}.{abs(n) % 100:02d}"
 
 
 ROLES = {RETAINED_EARNINGS_ACCT: "retained_earnings", PAID_IN_CAPITAL_ACCT: "paid_in_capital",
@@ -146,21 +163,19 @@ ROLES = {RETAINED_EARNINGS_ACCT: "retained_earnings", PAID_IN_CAPITAL_ACCT: "pai
 
 
 def plan_closing_entry(retained_earnings, owners_draw, paid_in_capital):
-    """Return the journal-entry lines, or None when there is nothing to post."""
-    re_ = to_cents(retained_earnings)
-    owners = to_cents(owners_draw)
-    capital = to_cents(paid_in_capital)
-    re_cents, draw_cents, cap_cents = cents(re_), cents(owners), cents(capital)
+    """Return the journal-entry lines, or None when there is nothing to post.
+    `retained_earnings`, `owners_draw` and `paid_in_capital` are whole cents (int)."""
+    re_cents, draw_cents, cap_cents = retained_earnings, owners_draw, paid_in_capital
     kind = plan_cents(re_cents, draw_cents, cap_cents)[0]
     if kind == NOTHING:
         return None
     if kind == INSUFFICIENT:
-        draw = -owners   # amount withdrawn, positive
+        draw = -draw_cents   # amount withdrawn, positive
         raise InsufficientCapitalError(
-            f"The Owner's Draw account ({draw}) exceeds available capital "
-            f"(retained earnings {re_} + paid-in capital {capital}). "
+            f"The Owner's Draw account ({dollars(draw)}) exceeds available capital "
+            f"(retained earnings {dollars(re_cents)} + paid-in capital {dollars(cap_cents)}). "
             "Please check account settings and previous year-end closings.")
-    return [EntryLine(ROLES[account], "Credit" if side == CREDIT else "Debit", dollars(amount))
+    return [EntryLine(ROLES[account], "Credit" if side == CREDIT else "Debit", amount)
             for account, side, amount in (entry_line(re_cents, draw_cents, cap_cents, i)
                                           for i in range(entry_count(re_cents, draw_cents, cap_cents)))]
 
@@ -358,8 +373,8 @@ def balance(rows, account):
     """Balance Sheet amount for an account; accounts with no balance are omitted from the report."""
     for name, acct_id, amount in rows:
         if acct_id == account["Id"] or (acct_id is None and name == account["Name"]):
-            return Decimal(amount or "0")
-    return Decimal("0")
+            return to_cents(amount)
+    return 0
 
 
 @dataclass
@@ -404,8 +419,8 @@ def accept(draw_id, capital_id, equity_ids, re_id, draw_balance, confirmed):
     proves meets `AcceptSpec` in formal/QboSoleClose.lean. Judgments (ruled by the
     owner, 2026-11-15): the two accounts are separate equity accounts other than
     Retained Earnings; a positive Owner's Draw balance, unusual for a draw account, is
-    confirmed so a wrong pick is caught. Only the sign of `draw_balance` (a Decimal here)
-    matters, as in the proof over whole cents."""
+    confirmed so a wrong pick is caught. Only the sign of `draw_balance` (whole cents)
+    matters, as in the proof."""
     return ACCEPT_VERDICTS[accept_code(draw_id, capital_id, list(equity_ids), re_id,
                                        draw_balance, bool(confirmed))]
 
@@ -629,6 +644,9 @@ class SetupHandler(BaseHTTPRequestHandler):
         except SystemExit as e:
             log_error(e.code)
             return note + f"<p class=err>{esc(e.code)}</p>" + self.connect_html(again=True) + self.keys_button()
+        except BadAmountError as e:   # bad data in the report; reconnecting would not help
+            log_error(str(e))
+            return note + f"<p class=err>{esc(e)} Nothing was posted.</p>" + self.keys_button()
         except Exception as e:  # e.g. a damaged tokens.json; keep the page up and offer Reconnect
             log_error(f"{type(e).__name__}: {e}")
             return (note + f"<p class=err>{esc(type(e).__name__)}: {esc(e)}</p>"
@@ -736,14 +754,14 @@ class SetupHandler(BaseHTTPRequestHandler):
         for role, label in ACCOUNT_ROLES:
             opts = '<option value="">Choose…</option>' + "".join(
                 f'<option value="{esc(a["Id"])}"{" selected" if a["Id"] == current[role] else ""}>'
-                f"{esc(account_label(a))} ({balance(books.rows, a)})</option>" for a in choices)
+                f"{esc(account_label(a))} ({dollars(balance(books.rows, a))})</option>" for a in choices)
             menus += f'<label for="{role}">{label}</label><select id="{role}" name="{role}">{opts}</select>'
         draw = by_id.get(current["owners_draw"])
         box = ""
         if draw and balance(books.rows, draw) > 0:
             box = (f'<p><label><input type=checkbox name=confirm_positive_draw value="{esc(draw["Id"])}"'
                    f'{" checked" if confirmed else ""}> '
-                   f"{esc(account_label(draw))} has a credit balance of {balance(books.rows, draw)}. The close "
+                   f"{esc(account_label(draw))} has a credit balance of {dollars(balance(books.rows, draw))}. The close "
                    "will reclassify it to Paid-In Capital. Tick to confirm this is your Owner's Draw account."
                    "</label></p>")
         token = f'<input type=hidden name=form_token value="{esc(self.server.form_token)}">'
@@ -781,7 +799,7 @@ class CloseSummary:
     fy_end: dt.date
     entry_date: dt.date
     doc_number: str
-    net_income: Decimal
+    net_income: int         # whole cents
     balances: list          # (label, amount) for Retained Earnings, Owner's Draw, Paid-In Capital
     status: str             # "nothing", "insufficient", "already_posted" or "planned"
     message: str = ""       # error text when insufficient
@@ -796,13 +814,12 @@ def close_summary(qbo, books, draw_acct, capital_acct):
     doc_number = f"CLOSE-{books.fy_end.year}"
     # On the fiscal-year-end Balance Sheet the year's profit is still on its own
     # "Net Income" line; QuickBooks adds it to Retained Earnings the next day.
-    net_income = sum((Decimal(a or "0") for n, i, a in books.rows if i is None and n == "Net Income"),
-                     Decimal("0"))
+    net_income = sum(to_cents(a) for n, i, a in books.rows if i is None and n == "Net Income")
     retained = balance(books.rows, re_acct) + net_income
     draw = balance(books.rows, draw_acct)
     capital = balance(books.rows, capital_acct)
     s = CloseSummary(books.company.get("CompanyName"), books.fy_end, books.entry_date, doc_number,
-                     net_income, [(f"Retained Earnings (incl. {net_income} net income)", retained),
+                     net_income, [(f"Retained Earnings (incl. {dollars(net_income)} net income)", retained),
                                   (draw_acct["Name"], draw), (capital_acct["Name"], capital)], "nothing")
     try:
         lines = plan_closing_entry(retained, draw, capital)
@@ -824,12 +841,12 @@ def close_summary(qbo, books, draw_acct, capital_acct):
 def summary_text(s):
     """The lines Terminal prints for a summary (also shown on the setup page)."""
     out = [f"Company: {s.company}  |  closing fiscal year ending {s.fy_end}"]
-    out += [f"  {label}: {amount}" for label, amount in s.balances]
+    out += [f"  {label}: {dollars(amount)}" for label, amount in s.balances]
     if s.status == "nothing":
         out.append("Nothing to close (retained earnings is zero or negative, or there are no owner's draws).")
     if s.lines:
         out.append(f"Planned journal entry {s.doc_number} dated {s.entry_date}:")
-        out += [f"  {posting:6}  {name:<35} {amount:>14}" for posting, name, amount, _ in s.lines]
+        out += [f"  {posting:6}  {name:<35} {dollars(amount):>14}" for posting, name, amount, _ in s.lines]
     if s.status == "already_posted":
         out.append(f"Journal entry {s.doc_number} already exists (Id {s.existing_id}); not posting again.")
     return out
@@ -858,7 +875,7 @@ def post_entry(qbo, s):
         "DocNumber": s.doc_number,
         "PrivateNote": f"Automated Owner's Draw close for fiscal year ending {s.fy_end}.",
         "Line": [{
-            "Amount": float(amount),
+            "Amount": amount / 100,
             "DetailType": "JournalEntryLineDetail",
             "Description": f"Close Owner's Draw for fiscal year ending {s.fy_end}",
             "JournalEntryLineDetail": {"PostingType": posting,
@@ -884,6 +901,9 @@ def main():
     """Run one command. An error is saved to the log and shown with where to get help."""
     try:
         run_command()
+    except BadAmountError as e:   # bad data in the report, not a crash: say so plainly
+        log_error(str(e))
+        sys.exit(f"{e} Nothing was posted.\n(Saved in {LOG_PATH.name}. Support: {SUPPORT_URL})")
     except SystemExit as e:
         if isinstance(e.code, str):
             log_error(e.code)

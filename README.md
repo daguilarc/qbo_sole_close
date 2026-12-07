@@ -56,10 +56,12 @@ The journal entry is dated the **first day of the new fiscal year** and gets the
 2026 and numbered `CLOSE-2025`. If you run it again for the same year, it sees
 that entry and stops instead of posting it again.
 
-Balance amounts are whole cents. An amount with sub-cent precision (more than two
-decimal places) raises an error instead of being rounded — the closing rule and its
-proofs are defined over whole cents, so such an amount means bad data, not a rounding
-decision.
+Balance amounts are whole cents. A Balance Sheet amount is accepted only as plain text
+like `-12`, `-12.3` or `-12.34` (a blank amount is zero). Anything else — more than two
+decimal places, exponents such as `1e2`, `NaN`, `Infinity`, underscores, commas, currency
+signs, spaces or non-ASCII digits — stops the script with an error naming the amount,
+before anything is posted. Nothing is rounded or guessed: the closing rule and its proofs
+are defined over whole cents, so such an amount means bad data, not a rounding decision.
 
 Each year it posts at most one entry, numbered `CLOSE-<year>`. It changes nothing else in
 your books.
@@ -182,8 +184,8 @@ Human judgment is required for several definitions in the Lean file:
   Earnings, and any positive Owner's Draw balance has been confirmed.
 
 There are several important parts that the proofs do not cover: the QuickBooks connection
-(sign-in, reading reports, posting entries); the conversion from the Balance Sheet's decimal
-amounts to whole cents, which uses Python's exact-decimal numbers that Nagini cannot read;
+(sign-in, reading reports, posting entries); the conversion from the Balance Sheet's amount
+text to whole cents (`to_cents`), which reads text that Nagini cannot read;
 and the last step of each journal line, where the proved account and side numbers become
 QuickBooks account names and "Debit" or "Credit". Unit tests cover those. Nagini proves the
 journal lines themselves: each line's account, side and amount in cents is the Lean entry for
