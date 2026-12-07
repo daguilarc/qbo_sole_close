@@ -9,3 +9,4 @@
 | LE-5 | 2026-12-06 | "sure, intel runner in CI is fine." (on: question A, Intel build) — together with the task order in proposal.md, which this reply accepts |
 | LE-6 | 2026-12-06 | "why would you label it for older macos? you can just say what you tested it on and say what the library was built for, i dont understand why 13 is relevant here." (on: question B; no minimum-version flag; docs state the macOS it was tested on and what the math library was built for) |
 | LE-7 | 2026-12-06 | "sure, check for C, whatever." (on: measure whether building only the program still downloads Mathlib, for Terminal users) |
+| LE-8 | 2026-12-07 | "ok, 15mb is fine. we already have mathlib on here then who cares" (on: keep the runnable rule in a Mathlib-free module, so the app stays about 15 MB zipped) |
