@@ -60,3 +60,29 @@ chosen account Ids.
 - **Accepted as built:** the Keychain account name `tokens`; migration keeps a different value
   already in the Keychain and says so; keys added from Terminal do not clear the saved
   connection (the README says to reconnect after changing keys).
+
+## Revision (2026-12-07), review round findings to fix
+
+Two reviews (secret-leak attack; docs, code and an unattended Keychain read). No path puts the
+client secret or a connection token in a page, log, file, error or command line; a process
+with no terminal reads the Keychain without a prompt. Fixes, settled by Claude:
+1. **README, Terminal key commands.** `security` asks for the value twice ("retype"); say so
+   in Step 2 and Part C.
+2. **README, scheduled jobs.** Say the yearly and monthly jobs need you logged in with the
+   login keychain unlocked, and that a locked keychain ends the run with a message in
+   `scheduled.log` and posts nothing.
+3. **Plain ASCII keys only.** The Keychain returns other characters as hex, so a key with any
+   character outside printable ASCII is refused when entered (dialog or migration) with a
+   plain message, and never stored. Values over the length `security -i` accepts are refused
+   the same way instead of being stored cut short.
+4. **The move never fails silently.** If `config.json` is missing, unreadable or names no valid
+   environment while keys or a connection remain in the files, say so and say what to fix.
+   A value the Keychain refuses is reported and left in the file; the app keeps running.
+5. **Client ID off the command line.** The dialog no longer pre-fills the saved client ID, so it
+   never appears in a process listing. The docs say precisely: the client secret and the
+   connection never reach the setup page; the client ID appears in the Intuit sign-in link,
+   because Intuit's sign-in requires it.
+6. **Not changed, by design:** a connection file that differs from the Keychain stays, with a
+   message (the Keychain value wins); a refresh whose new token can't be saved ends with a
+   message to reconnect, as a failing disk did before; a locked Keychain makes each read wait
+   up to 120 seconds before the message.
