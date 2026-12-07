@@ -8,9 +8,11 @@ Nagini, the tool that proves the Python code always does what a written specific
 the rule says, can only read short, plainly typed code. The script imports the rule from
 that file, so every entry it posts comes from the formally verified code.
 
-Read more: the [privacy policy](PRIVACY.md) and the [end-user license agreement](EULA.md).
-
 Users who want the macOS app should read [The automated journal entry](#the-automated-journal-entry), [Error reporting](#error-reporting) and [Getting the Mac app without Terminal](#getting-the-mac-app-without-terminal). People using Terminal also read the Commands section and Parts A–C. The sections on proofs, files and tests are for developers.
+
+See also: 
+* [Privacy Policy](PRIVACY.md) 
+* [End-User License Agreement](EULA.md)
 
 ## The automated journal entry
 
@@ -18,9 +20,9 @@ Intended to be run at the beginning of the new fiscal year, after all other year
 adjustments, this script reads the Balance Sheet on the last day of the fiscal year that just
 ended. "Retained earnings" below is the balance of the Retained Earnings account, including
 the previous year's net income, which QuickBooks rolls into Retained Earnings on the first
-day of the new year. The close then subtracts the owner's draw (in a corporation, these
-distributions would be dividends), so the year's increase in Retained Earnings is net income
-less the draw.
+day of the new year. The close then subtracts the owner's draw , so the year's increase in 
+Retained Earnings is net income less the draw. (In a corporate setting, these distributions 
+are typically called dividends.)
 
 Paid-In Capital is the equity account representing the money the owner invested into the
 business. Your chart of accounts may use another name for it.
@@ -73,7 +75,7 @@ again after that, it posts a new one.
 
 The script stops and prints error messages, but also saves the message, with the date and
 time, to `qbo_sole_close.log` in its folder, or in `~/Library/Application Support/qbo_sole_close/` for the Mac app (readable only by you; nothing sends it anywhere). A line can include account names and
-amounts, so read it before you post it anywhere public. When
+amounts, so be sure to read it before you post it anywhere public. When
 QuickBooks itself returns the error, the message includes Intuit's transaction ID
 (`intuit_tid`), a reference code that Intuit support uses to find the request. For help, open an issue at
 <https://github.com/daguilarc/qbo_sole_close/issues> and include the line from the log, with any account names or amounts removed. The
@@ -107,26 +109,27 @@ flowchart TD
 
 ## Why bother with proofs?
 
-"Formal verification" uses a mathematical proof to show that a program, or a rule inside
+"Formal verification" in this context means using a mathematical proof to show that a program, or a rule inside of
 it, does what a precise written specification says for every possible input, instead of
-testing some inputs and hoping no unforeseen edge cases ruin the party. Here the rule is
-written in Lean, a programming language for proofs: each claim about the rule is a theorem,
-and Lean accepts the file only if every step of every proof checks.
+testing some inputs and hoping no unforeseen edge cases will spoil the party. Lean 4 is a programming language for proofs: 
+each claim about the rule is a theorem, and Lean accepts the file only if every step of every proof is true.
 
-Lean and Nagini split the work the way a policy and an audit do. Lean writes the policy:
-a specification that says, for any set of year-end balances, which entry is the right one,
-and a proof that exactly one entry ever meets it. Nagini audits the Python rule the script
+In accounting terms, Lean establishes rules for Nagini to audit. Lean writes the policy:
+a specification that specifies, for any set of year-end balances, which entry is the right one,
+and a proof that exactly one entry can satisfy. Nagini audits the Python rule the script
 actually runs and proves that, for any balances, its answer meets that same specification.
-Since only one answer can meet it, the Python always posts the entry the proofs pick.
 
 The Lean library the model is built on, [Pacioli](https://github.com/agpalindrome/pacioli), guarantees two things for any entry built with
-it. Every entry balances: debits equal credits. And an entry that touches no asset account
-leaves total claims on the business (liabilities plus equity) unchanged. Add this
-repository's judgment that all three accounts are equity, and that means total equity is
-unchanged. Those guarantees do not show that the amounts are right. An entry can balance
-and still take the wrong amount from the wrong account.
+it: 
 
-Pacioli knows nothing about this rule. It supplies the form of a journal entry and the two
+1. Every entry balances: debits equal credits.
+2. A n entry that touches no asset account leaves total claims on the business (liabilities plus equity) unchanged.
+
+Add this repository's judgment that all three accounts in this adjustment are equity, and that means total equity is
+unchanged. Those guarantees do not show that the amounts are right. An entry can balance and still take the wrong 
+amount from the wrong account.
+
+Pacioli does not touch this rule. It supplies the form of a journal entry and the two
 guarantees above, which theorems R1, R2, R11 and R12 apply to this tool's two kinds of
 entry. The other theorems are this repository's own and are about the amounts the rule
 picks. Lean proves them by arithmetic on the three balances, without using Pacioli:
