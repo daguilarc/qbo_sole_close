@@ -235,7 +235,7 @@ Before the app can connect, create your own Intuit app:
 3. On developer.intuit.com, go to **My Hub** → **App dashboard** → open your app → **Development settings** → **Redirect URIs**, and add the redirect URI `http://localhost:8080/callback`. It is the address Intuit sends you back to after you sign in, so type it exactly as shown.
 4. On the **Keys & credentials** page, copy the client ID and the client secret. The client ID and client secret are the two codes that let this app use your QuickBooks, so treat the secret like a password.
 
-The first time you open the app, it asks for your keys in dialog boxes: click **sandbox**, paste the client ID, then paste the client secret (the box hides what you paste). The app saves them in your Mac's Keychain. The setup page never sees them. If you close a dialog before you finish, the setup page shows an **Enter app keys** button; click it to start again. The app then opens the setup page in your browser. Then:
+The first time you open the app, it asks for your keys in dialog boxes: click **sandbox**, paste the client ID, then paste the client secret (the box hides what you paste). The app saves them in your Mac's Keychain. The setup page never receives your client secret or your QuickBooks connection. Your client ID does appear in the page, inside the "Connect to QuickBooks" link, because Intuit's sign-in needs it. If you close a dialog before you finish, the setup page shows an **Enter app keys** button; click it to start again. The app then opens the setup page in your browser. Then:
 
 1. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
 2. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus). The rule that decides the entry is in [The automated journal entry](#the-automated-journal-entry). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
@@ -336,8 +336,9 @@ on your own Mac. Intuit only allows addresses you've registered.
    you don't edit it.
 2. Add your **Development** client ID and client secret (from the app's *Keys & credentials*
    page) to your Keychain. Run the first command, and when Terminal asks for the value, paste
-   the client ID and press Return. Nothing shows on screen as you paste. Then run the second
-   command and paste the client secret:
+   the client ID and press Return. Nothing shows on screen as you paste. Terminal then asks
+   you to retype it (`retype password for new item`): paste the same value again and press
+   Return. Then run the second command and paste the client secret, twice the same way:
    ```
    security add-generic-password -U -s qbo_sole_close.sandbox -a client_id -w
    security add-generic-password -U -s qbo_sole_close.sandbox -a client_secret -w
@@ -464,6 +465,10 @@ These steps use macOS's built-in scheduler (launchd). The Mac has to be on or as
 shut down, at those times; a job missed while the Mac slept runs when it wakes. Finish
 Part A first, and keep the folder in your home folder (see [Where you run it](#where-you-run-it-from-source)).
 
+Both jobs read your keys and connection from your login keychain, so they work only while you
+are logged in to your Mac with that keychain unlocked. If it is
+locked, a job ends with a message about the Keychain in `scheduled.log` and posts nothing.
+
 ### Step 1. Schedule the yearly close
 
 Copy all of the lines below into Terminal and press Return. This example runs on January 15
@@ -564,7 +569,8 @@ old connection, so you connect again.
 
 From source, you can do the same in Terminal. In `config.json`, set `"environment"` to
 `"production"` and `"redirect_uri"` to your `https://…/callback` address (`"local_port"` sets a
-port other than 8080). Then add the keys, pasting each value when Terminal asks:
+port other than 8080). Then add the keys, pasting each value when Terminal asks. Terminal
+asks twice for each (`retype password for new item`): paste the same value again and press Return.
 
 ```
 security add-generic-password -U -s qbo_sole_close.production -a client_id -w

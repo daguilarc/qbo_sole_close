@@ -46,7 +46,8 @@ def run(argv):
     if cmd == "find-generic-password" and "-w" in opts:
         if key not in data:
             return 44
-        print(data[key])
+        value = data[key]   # the real Keychain returns anything outside printable ASCII as hex (measured on macOS)
+        print(value if all(32 <= ord(c) <= 126 for c in value) else value.encode().hex())
         return 0
     if cmd == "add-generic-password":
         if key in data and "-U" not in opts:
@@ -67,6 +68,9 @@ with open(LOG, "a") as log:
 if sys.argv[1:] == ["-i"]:
     code = 0
     for line in sys.stdin:
+        if len(line) > 4097:   # the real `security -i` refuses a longer line with exit 1 (measured on macOS)
+            code = 1
+            continue
         code = run(shlex.split(line)) or code
     sys.exit(code)
 sys.exit(run(sys.argv[1:]))
@@ -1022,6 +1026,19 @@ class KeychainTests(unittest.TestCase):
                 self.kc.write("svc", "acct", bad)
         self.assertEqual(self.fake.items(), {})
 
+    def test_values_the_keychain_would_alter_or_cut_short_are_refused_and_never_stored(self):
+        svc, acct = "qbo_sole_close.sandbox", "client_secret"
+        room = self.kc.MAX_LINE - len(self.kc._command(svc, acct, ""))
+        self.kc.write(svc, acct, "x" * room)                      # the longest that fits is stored whole
+        self.assertEqual(self.kc.read(svc, acct), "x" * room)
+        self.fake.store.write_text("{}")
+        for label, bad in (("accent", "caf\u00e9-secret"), ("cjk", "\u65e5\u672c"), ("nbsp", "a\u00a0b"),
+                           ("one too long", "x" * (room + 1)), ("5000", "x" * 5000)):
+            with self.subTest(bad=label), self.assertRaises(self.kc.KeychainError) as ctx:
+                self.kc.write(svc, acct, bad)
+            self.assertNotIn(bad, str(ctx.exception))
+        self.assertEqual(self.fake.items(), {})
+
     def test_failures_are_reported_without_the_secret(self):
         from unittest import mock
         secret = "SECRET-in-a-failure"
@@ -1144,6 +1161,19 @@ class KeychainStorageTests(unittest.TestCase):
 class EnterKeysTests(unittest.TestCase):
     """Entering keys in a native dialog stores them in the Keychain."""
 
+
+    def test_a_keychain_that_refuses_is_reported_not_raised(self):
+        # First launch and "Change app keys" must not stop the app with a generic alert.
+        import qbo_keychain
+        from unittest import mock
+        import qbo_sole_close as q
+        log = temp_dir(self) / "qbo_sole_close.log"
+        with mock.patch.object(q, "LOG_PATH", log), \
+             mock.patch.object(qbo_keychain, "read", side_effect=qbo_keychain.KeychainError("Keychain locked (security exit 36).")):
+            told = q.enter_keys({"environment": "sandbox", "redirect_uri": q.DEFAULT_REDIRECT},
+                                ask=lambda *a, **k: "x", choose=lambda *a, **k: "sandbox")
+        self.assertIn("Keychain locked", told)
+        self.assertIn("Keychain locked", log.read_text())
     def setUp(self):
         from unittest import mock
         self.keychain = FakeKeychain(self)
@@ -1221,12 +1251,12 @@ class EnterKeysTests(unittest.TestCase):
         self.assertNotIn("my-secret", told)
         self.assertFalse(any("my-secret" in part for argv in self.keychain.argv() for part in argv))
 
-    def test_blank_secret_keeps_the_saved_one_and_the_dialog_offers_the_saved_id(self):
+    def test_blank_secret_keeps_the_saved_one_and_the_dialog_never_offers_the_saved_id(self):
         self.keychain.put("sandbox", "client_id", "id"); self.keychain.put("sandbox", "client_secret", "kept")
         self.keychain.put("sandbox", "tokens", "{}")
         ask, asked = self.answers("id", "")
         self.q.enter_keys(self.cfg, ask=ask, choose=self.choose(self.cfg['environment'])[0])
-        self.assertEqual(asked[0][1], "id")
+        self.assertEqual([default for _, default, _ in asked], ["", ""])
         self.assertEqual(self.keychain.get("sandbox", "client_secret"), "kept")
         self.assertEqual(self.keychain.get("sandbox", "tokens"), "{}")   # same app: the connection stays
 
@@ -1237,6 +1267,34 @@ class EnterKeysTests(unittest.TestCase):
         self.q.enter_keys(self.cfg, ask=ask, choose=self.choose(self.cfg['environment'])[0])
         self.assertIsNone(self.keychain.get("sandbox", "tokens"))
         self.assertEqual(self.keychain.get("production", "tokens"), "{}")
+
+    def test_the_saved_client_id_is_on_no_osascript_command_line(self):
+        import subprocess
+        from unittest import mock
+        saved = "SAVED-CLIENT-ID-123"
+        self.keychain.put("sandbox", "client_id", saved); self.keychain.put("sandbox", "client_secret", "s")
+        real, dialogs = subprocess.run, []
+        def run(argv, **kw):   # a stand-in for osascript: no dialog opens; everything else runs for real
+            if argv[0] != "osascript":
+                return real(argv, **kw)
+            dialogs.append(argv)
+            return subprocess.CompletedProcess(argv, 1, "", "User canceled. (-128)")
+        with mock.patch.object(self.q.subprocess, "run", run):
+            self.q.enter_keys(self.cfg, choose=lambda *a: "sandbox")
+        self.assertEqual(len(dialogs), 1)
+        self.assertFalse(any(saved in part for argv in dialogs for part in argv))
+
+    def test_a_key_the_keychain_would_alter_or_cut_short_is_refused_before_anything_is_saved(self):
+        self.config.write_text(json.dumps({"environment": "sandbox", "redirect_uri": self.q.DEFAULT_REDIRECT}))
+        before = self.config.read_bytes()
+        for label, given in (("accent in secret", ("my-id", "caf\u00e9")), ("secret too long", ("my-id", "x" * 5000)),
+                             ("id too long", ("x" * 5000, "s")), ("accent in id", ("id\u00e9", "s"))):
+            with self.subTest(label=label):
+                ask, _ = self.answers(*given)
+                told = self.q.enter_keys(self.cfg, ask=ask, choose=self.choose("sandbox")[0])
+                self.assertIn("Nothing was saved", told)
+                self.assertEqual(self.keychain.items(), {})   # not even the valid half
+                self.assertEqual(self.config.read_bytes(), before)
 
     def test_cancel_or_a_blank_entry_changes_nothing(self):
         for given in ((None,), ("id", None), ("", "s"), ("id", "")):
@@ -1377,12 +1435,52 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue(self.tokens.exists())
         self.assertEqual(len([l for l in said if "different" in l]), 2)
 
-    def test_a_keychain_that_cannot_be_written_leaves_every_file_alone(self):
+    def test_a_keychain_that_cannot_be_used_is_reported_and_leaves_every_file_alone_without_raising(self):
         before = (self.config.read_bytes(), self.tokens.read_bytes())
         with self.mock.patch.dict(self.q.qbo_keychain.__dict__, {"SECURITY": "/nonexistent/security"}):
-            with self.assertRaises(self.q.qbo_keychain.KeychainError):
-                self.q.migrate_secrets()
+            said = self.q.migrate_secrets()
         self.assertEqual((self.config.read_bytes(), self.tokens.read_bytes()), before)
+        self.assertEqual(len(said), 3)
+        for account, source in (("client_id", "config.json"), ("client_secret", "config.json"), ("tokens", "tokens.json")):
+            self.assertEqual(len([l for l in said if account in l and source in l and "not available" in l]), 1)
+        for line in said:
+            for secret in ("OLD-ID", "OLD-SECRET-77", "OLD-ACCESS", "OLD-REFRESH"):
+                self.assertNotIn(secret, line)
+
+    def test_a_key_the_keychain_would_alter_stays_in_the_file_with_a_message_and_the_rest_moves(self):
+        self.config.write_text(json.dumps({**self.REST, "client_id": "OLD-ID", "client_secret": "caf\u00e9-secret"}))
+        said = self.q.migrate_secrets()
+        self.assertEqual(json.loads(self.config.read_text()), {**self.REST, "client_secret": "caf\u00e9-secret"})
+        self.assertEqual(self.keychain.get("sandbox", "client_id"), "OLD-ID")
+        self.assertIsNone(self.keychain.get("sandbox", "client_secret"))
+        self.assertEqual(len([l for l in said if "client_secret" in l and "plain letters" in l]), 1)
+        self.assertFalse(any("caf" in l for l in said))
+        self.assertFalse(self.tokens.exists())   # the connection still moved
+
+    def test_files_with_secrets_that_cannot_be_matched_to_an_environment_are_reported(self):
+        for label, write in (("missing", lambda: self.config.unlink()),
+                             ("unreadable", lambda: self.config.write_text("{oops")),
+                             ("no environment", lambda: self.config.write_text(json.dumps({"client_id": "i", "client_secret": "s"}))),
+                             ("bad environment", lambda: self.config.write_text(json.dumps({"environment": "staging", **self.KEYS}))),
+                             ("not an object", lambda: self.config.write_text("[1]"))):
+            with self.subTest(label=label):
+                self.tokens.write_text(json.dumps(self.TOKENS))
+                write()
+                before = (self.config.read_bytes() if self.config.exists() else None, self.tokens.read_bytes())
+                said = self.q.migrate_secrets()
+                self.assertEqual(len(said), 1)
+                self.assertIn("config.json", said[0])
+                self.assertIn('"environment"', said[0])
+                self.assertEqual((self.config.read_bytes() if self.config.exists() else None, self.tokens.read_bytes()), before)
+                self.assertEqual(self.keychain.items(), {})
+                self.config.write_text(json.dumps({**self.REST, **self.KEYS}))
+
+    def test_a_config_that_cannot_be_matched_says_nothing_when_no_secret_is_left_in_the_files(self):
+        self.tokens.unlink()
+        for text in (None, json.dumps({"owners_draw_account_id": "2"}), json.dumps({"environment": "staging"})):
+            with self.subTest(text=text):
+                self.config.unlink() if text is None else self.config.write_text(text)
+                self.assertEqual(self.q.migrate_secrets(), [])
 
     def test_unreadable_or_unrelated_files_are_left_alone(self):
         self.tokens.write_text("{oops")
@@ -1390,8 +1488,9 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue(self.tokens.exists())
         self.assertEqual(self.keychain.get("sandbox", "tokens"), None)
         self.assertEqual(len([l for l in said if "tokens.json could not be read" in l]), 1)
+        self.tokens.unlink()
         self.config.write_text("{oops")
-        self.assertEqual(self.q.migrate_secrets(), [])
+        self.assertEqual(len(self.q.migrate_secrets()), 1)   # keys may be in a config that cannot be read
         self.config.unlink()
         self.assertEqual(self.q.migrate_secrets(), [])
 

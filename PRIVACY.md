@@ -43,7 +43,9 @@ production (`qbo_sole_close.sandbox` and `qbo_sole_close.production`):
   token lets the script call QuickBooks, and the refresh token gets a new access token
   when the old one expires.
 
-The setup page never receives your keys. A dialog on your Mac asks for them, or you add
+The setup page never receives your client secret or your QuickBooks connection. Your
+client ID does appear in the page, inside the link that sends you to Intuit's sign-in,
+because Intuit's sign-in requires it. A dialog on your Mac asks for the keys, or you add
 them in Terminal. The script reads them from the Keychain each time it needs them.
 
 It also stores two files on your computer, in the script's folder, or, for the Mac app, in

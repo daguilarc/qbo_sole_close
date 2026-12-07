@@ -368,6 +368,16 @@ def choose_environment(prompt, current):
 
 
 def enter_keys(cfg, ask=ask, choose=choose_environment):
+    """Run the key dialog (`ask_and_save_keys`); a Keychain that refuses a read or write is
+    reported, not raised, so the Mac app and the setup page keep running."""
+    try:
+        return ask_and_save_keys(cfg, ask, choose)
+    except qbo_keychain.KeychainError as e:
+        log_error(str(e))
+        return f"{e} Open the app keys again to check what was saved."
+
+
+def ask_and_save_keys(cfg, ask, choose):
     """Ask in native dialogs which environment (sandbox or production), for production its HTTPS
     redirect address, then that environment's app keys. The keys go to the Keychain; the
     environment and redirect address go to config.json. Nothing is saved until every answer is
@@ -398,7 +408,7 @@ def enter_keys(cfg, ask=ask, choose=choose_environment):
         redirect = DEFAULT_REDIRECT
     svc = keychain_service(env)
     old = {name: qbo_keychain.read(svc, name) or "" for name in KEY_ACCOUNTS}
-    cid = ask(f"Client ID of your Intuit app ({env} keys, from developer.intuit.com):", default=old["client_id"])
+    cid = ask(f"Client ID of your Intuit app ({env} keys, from developer.intuit.com):")   # no pre-fill: it would show in `ps`
     if cid is None:
         return "No keys were changed."
     secret = ask(f"Client secret of the same app ({env})." + (" Leave blank to keep the saved one." if old["client_secret"] else ""),
@@ -408,6 +418,10 @@ def enter_keys(cfg, ask=ask, choose=choose_environment):
     new = {"client_id": cid.strip(), "client_secret": secret.strip() or old["client_secret"]}
     if not all(new.values()):
         return "Both the client ID and the client secret are needed. Nothing was saved."
+    for name in KEY_ACCOUNTS:
+        problem = new[name] != old[name] and qbo_keychain.value_problem(svc, name, new[name])
+        if problem:
+            return f"The {name.replace('_', ' ')}: {problem} Nothing was saved."
     if (env, redirect) != (saved_cfg.get("environment"), saved_cfg.get("redirect_uri")):
         write_private(CONFIG_PATH, {**saved_cfg, "environment": env, "redirect_uri": redirect})
     if new == old:
@@ -424,20 +438,41 @@ def migrate_secrets():
     the user. Nothing leaves a file until the Keychain is read back holding the same value; a
     value the Keychain already holds with a different content is left alone in its file."""
     said = []
-    try:
-        cfg = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else None
-    except (json.JSONDecodeError, OSError):
-        cfg = None
-    if not isinstance(cfg, dict) or cfg.get("environment") not in API_BASE:
+    cfg, why = None, ""
+    if not CONFIG_PATH.exists():
+        why = "config.json is missing"
+    else:
+        try:
+            cfg = json.loads(CONFIG_PATH.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            why = f"config.json could not be read ({e})"
+        else:
+            if not isinstance(cfg, dict) or cfg.get("environment") not in API_BASE:
+                why = 'config.json does not name an environment ("sandbox" or "production")'
+    if why:
+        # a connection is certainly in an existing tokens.json; keys may be in a config.json that cannot be read
+        keys_may_remain = CONFIG_PATH.exists() and (not isinstance(cfg, dict) or any(cfg.get(n) for n in KEY_ACCOUNTS))
+        if TOKENS_PATH.exists() or keys_may_remain:
+            said.append(f"{why}, so keys or a QuickBooks connection left in your files were not moved into the "
+                        'Keychain. Make config.json valid JSON with "environment" set to "sandbox" or '
+                        '"production" (config.example.json shows the format); the next run moves them.')
         return said
     svc = keychain_service(cfg["environment"])
 
     def move(account, value, source):
-        """True once the Keychain holds `value`."""
-        held = qbo_keychain.read(svc, account)
-        if held is None:
-            qbo_keychain.write(svc, account, value)
+        """True once the Keychain holds `value`. A value it cannot take stays in its file, with a message."""
+        problem = qbo_keychain.value_problem(svc, account, value)
+        try:
             held = qbo_keychain.read(svc, account)
+            if held is None and not problem:
+                qbo_keychain.write(svc, account, value)
+                held = qbo_keychain.read(svc, account)
+        except qbo_keychain.KeychainError as e:
+            said.append(f"Left the {account} in {source} where it is: {e}")
+            return False
+        if held is None and problem:
+            said.append(f"Left the {account} in {source} where it is: {problem}")
+            return False
         if held != value:
             said.append(f"{source} has a different {account} than the Keychain item {svc}; "
                         f"left it in the file. Remove it from {source} yourself once you know which to keep.")
