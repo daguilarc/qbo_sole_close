@@ -128,3 +128,34 @@ conventions that keep LE-3 ("Python does no accounting or arithmetic") whole:
 - **Fixes held for after the review round:** the app's missing-program message tells app
   users to build with Lean; a non-digit account id from a hand-edited setup form now raises
   instead of giving "not an equity account".
+
+## Revision (2026-12-07), review round findings to fix before push
+
+Three reviews (spec-versus-code, handoff attack, executability) found no wrong entry from this
+change. Fixes, settled by Claude:
+1. **README truth.** Name the program's unproved wrapper code exactly: it adds the Net Income
+   rows to retained earnings, checks account Ids, and names lines and fields, besides reading
+   the command line and printing JSON; drop "nothing else" from `Main.lean`. "6 Lean files"
+   becomes "6 build steps (two Lean files, two C compiles, one link)". The app sentence says
+   the program built here was tested on macOS 27.0.1, not the copy inside the app. Note that
+   `post_entry` turns the program's text into a number for QuickBooks.
+2. **The year-end job checks the accounts.** `run_close` (used by `close` and `dry-run`) runs
+   the proved account check (`accept`, with the confirmation the setup page already required
+   at save) and stops on any verdict other than ok, before reading or posting anything else.
+   Today only the setup page runs it, so a hand-edited `config.json` can post to the same
+   account twice or to Retained Earnings.
+3. **Non-digit account Ids** for the draw or capital choice give the verdict "not an equity
+   account" (as before) instead of an error; an Id with a comma can no longer split.
+4. **A null or numeric amount in the report** is read as blank (null) or refused as bad text
+   (number), with the same plain message and log line as other bad amounts, not a traceback.
+5. **A stale program** built from older Lean files is refused when running from source, with
+   a message to rebuild.
+6. **Errors from the program** (crash, bad output, timeout) are written to the log like other
+   errors. In the Mac app, a missing program says to reinstall the app, not to build with
+   Lean, and the setup page shows no Reconnect button for it.
+7. **`build_app.sh`** checks every prerequisite before deleting the old build, and after
+   building runs the bundled program once and stops if it does not answer. The Intel job's
+   inspection step cannot fail the run on its own.
+8. **Plan wording.** Task 2's comparison used invented digit Ids, not the fixtures' Ids, and
+   covered the rule, the parser, the display text and the verdict; the report reading,
+   account mapping and posting are covered by the unit tests only.
