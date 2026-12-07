@@ -131,24 +131,44 @@ RULE_MISSING = ("The rule program qbo_rule was not found{where}. Build it with:\
                 "  cd formal && lake build qbo_rule\n"
                 "(Lean must be installed, see https://lean-lang.org/install/), "
                 "or set QBO_RULE to the path of a built qbo_rule.")
+RULE_MISSING_IN_APP = ("The rule program qbo_rule is missing from this app. Download QBO Sole Close "
+                       "again from https://github.com/daguilarc/qbo_sole_close/releases/latest and "
+                       "replace this copy.")
+RULE_STALE = ("The rule program {path} is older than formal/QboRule.lean or formal/Main.lean, so it "
+              "may not run the rule those files hold. Rebuild it with:\n"
+              "  cd formal && lake build qbo_rule\n"
+              "(If Lake then builds nothing, because only a comment changed, the program is current: "
+              "run  touch formal/.lake/build/bin/qbo_rule )")
+
+
+class RuleProgramUnavailable(SystemExit):
+    """The qbo_rule program is missing or stale. Reconnecting to QuickBooks cannot fix it."""
+
+
+class RuleProgramError(Exception):
+    """The qbo_rule program crashed, timed out, could not be started or gave an answer that is not JSON."""
 
 
 def rule_program():
     """The qbo_rule program: $QBO_RULE, else the copy bundled in the Mac app, else
-    formal/.lake/build/bin/qbo_rule."""
+    formal/.lake/build/bin/qbo_rule (refused when older than the Lean files beside it)."""
     given = os.environ.get("QBO_RULE")
     if given:
         if not Path(given).is_file():
-            sys.exit(RULE_MISSING.format(where=f" at QBO_RULE={given}"))
+            raise RuleProgramUnavailable(RULE_MISSING.format(where=f" at QBO_RULE={given}"))
         return given
     if getattr(sys, "frozen", False):   # PyInstaller unpacks the bundled files into sys._MEIPASS
         bundled = Path(sys._MEIPASS) / "qbo_rule"
         if not bundled.is_file():
-            sys.exit(RULE_MISSING.format(where=" in this app"))
+            raise RuleProgramUnavailable(RULE_MISSING_IN_APP)
         return str(bundled)
-    built = HERE / "formal" / ".lake" / "build" / "bin" / "qbo_rule"
+    formal = HERE / "formal"
+    built = formal / ".lake" / "build" / "bin" / "qbo_rule"
     if not built.is_file():
-        sys.exit(RULE_MISSING.format(where=""))
+        raise RuleProgramUnavailable(RULE_MISSING.format(where=""))
+    sources = [formal / "QboRule.lean", formal / "Main.lean"]
+    if any(f.stat().st_mtime > built.stat().st_mtime for f in sources if f.is_file()):
+        raise RuleProgramUnavailable(RULE_STALE.format(path=built))
     return str(built)
 
 
@@ -159,19 +179,31 @@ def _refused_amount(text, kind=None):
 
 
 def run_rule(*args):
-    """Run qbo_rule and return its one line of JSON. A refused amount raises the matching
-    BadAmountError, naming the text; an unusable account id raises ValueError."""
-    for a in args:   # text no program argument can carry is not a plain amount either
+    """Run qbo_rule and return its one line of JSON. A null report value is blank; any other
+    value that is not text, or that no program argument can carry, raises AmountFormatError. A
+    refused amount raises the matching BadAmountError, naming the text; an unusable account id
+    raises ValueError; a program that fails raises RuleProgramError."""
+    args = ["" if a is None else a for a in args]
+    for a in args:
+        if not isinstance(a, str) or "\0" in a:
+            raise _refused_amount(a)
         try:
             a.encode("utf-8")
         except UnicodeEncodeError:
             raise _refused_amount(a)
-        if "\0" in a:
-            raise _refused_amount(a)
-    p = subprocess.run([rule_program(), *args], capture_output=True, encoding="utf-8", timeout=30)
+    program = rule_program()
+    try:
+        p = subprocess.run([program, *args], capture_output=True, encoding="utf-8", timeout=30)
+    except subprocess.TimeoutExpired:
+        raise RuleProgramError("The rule program qbo_rule did not answer within 30 seconds.")
+    except OSError as e:
+        raise RuleProgramError(f"The rule program {program} could not be run: {e}")
     if p.returncode != 0:
-        raise RuntimeError(f"qbo_rule failed ({p.returncode}): {p.stderr.strip()}")
-    out = json.loads(p.stdout)
+        raise RuleProgramError(f"The rule program qbo_rule failed ({p.returncode}): {p.stderr.strip()}")
+    try:
+        out = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        raise RuleProgramError(f"The rule program qbo_rule's answer was not JSON: {p.stdout[:200]!r}")
     if "error" in out:
         if out["error"] == "bad_id":
             raise ValueError(f"{out['field']}: {out['text']!r} is not a QuickBooks account Id.")
@@ -186,11 +218,7 @@ def amount_of(a):
 def amount(text):
     """Balance Sheet amount text as the program reads it (blank or None is zero). Only -?digits,
     -?digits.d and -?digits.dd are accepted (ASCII digits only); more decimals are refused as
-    sub-cent precision, anything else as a malformed amount. Nothing is rounded or guessed."""
-    if text is None:
-        text = ""
-    if not isinstance(text, str):
-        raise AmountFormatError(f"Amount {text!r} is not text like 100.00.")
+    sub-cent precision, anything else (a number, say) as a malformed amount. Nothing is rounded or guessed."""
     return amount_of(run_rule("amount", text))
 
 
@@ -456,9 +484,10 @@ def accept(draw_id, capital_id, equity_ids, re_id, draw_balance, confirmed):
     which Lean proves meets `AcceptSpec`). Judgments (ruled by the owner, 2026-11-15): the two
     accounts are separate equity accounts other than Retained Earnings; a positive Owner's
     Draw balance, unusual for a draw account, is confirmed so a wrong pick is caught.
-    `draw_balance` is the Balance Sheet amount text ("" for none)."""
-    return run_rule("accept", draw_id or "-", capital_id or "-", ",".join(equity_ids), re_id,
-                    draw_balance, "true" if confirmed else "false")["verdict"]
+    `draw_balance` is the Balance Sheet amount text ("" for none). A chosen id that is not an
+    account id (a hand-edited form) is not an equity account, as when Python compared the text."""
+    return run_rule("accept", draw_id or "", capital_id or "", re_id, draw_balance,
+                    "true" if confirmed else "false", *equity_ids)["verdict"]
 
 
 PROBLEM_MESSAGES = {
@@ -677,6 +706,9 @@ class SetupHandler(BaseHTTPRequestHandler):
             if form is None or save:   # after a Preview of unsaved choices, show no Post button
                 page += self.render_close(qbo, books)
             return note + page + self.keys_button()
+        except RuleProgramUnavailable as e:   # reconnecting would not bring the program back
+            log_error(e.code)
+            return note + f"<p class=err>{esc(e.code)}</p>" + self.keys_button()
         except SystemExit as e:
             log_error(e.code)
             return note + f"<p class=err>{esc(e.code)}</p>" + self.connect_html(again=True) + self.keys_button()
@@ -892,6 +924,13 @@ def summary_text(s):
 def run_close(qbo, books, post):
     draw_acct = chosen_account(books, qbo.cfg, "owners_draw", "Owner's Draw")
     capital_acct = chosen_account(books, qbo.cfg, "paid_in_capital", "Paid-In Capital")
+    # The setup page checks the saved choices when it saves them; config.json can be edited by
+    # hand afterwards. The ticks the page asked for were given when it saved.
+    verdict = accept(draw_acct["Id"], capital_acct["Id"], [a["Id"] for a in books.equity],
+                     books.re_acct["Id"], balance_text(books.rows, draw_acct), True)
+    if verdict != "ok":
+        sys.exit(f"The saved accounts can't be used: {PROBLEM_MESSAGES[verdict]}\n"
+                 "Run:  python3 qbo_sole_close.py setup")
     s = close_summary(qbo, books, draw_acct, capital_acct)
     print("\n" + "\n".join(summary_text(s)))
     if s.status == "insufficient":
@@ -938,6 +977,9 @@ def main():
     try:
         run_command()
     except BadAmountError as e:   # bad data in the report, not a crash: say so plainly
+        log_error(str(e))
+        sys.exit(f"{e} Nothing was posted.\n(Saved in {LOG_PATH.name}. Support: {SUPPORT_URL})")
+    except RuleProgramError as e:   # the program failed, not the books: say so plainly
         log_error(str(e))
         sys.exit(f"{e} Nothing was posted.\n(Saved in {LOG_PATH.name}. Support: {SUPPORT_URL})")
     except SystemExit as e:

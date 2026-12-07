@@ -1,16 +1,21 @@
 /-
-The program the script runs: raw amount text in, JSON out. It uses the definitions in
-`QboRule.lean` that `QboSoleClose.lean` proves facts about, and nothing else
-(Lean core only).
+The program the script runs: raw amount text in, JSON out (Lean core only). It runs the
+definitions in `QboRule.lean` that `QboSoleClose.lean` proves facts about. This file is the
+wrapper around them and is not proved: it reads the command line, adds the Net Income rows
+to retained earnings, checks account ids, picks the names of lines and fields, and prints
+the JSON.
 
   qbo_rule amount TEXT
   qbo_rule plan RE DRAW CAP [NET_INCOME ...]
-  qbo_rule accept DRAW|- CAP|- EQUITY_IDS RE_ID DRAW_BALANCE CONFIRMED
+  qbo_rule accept DRAW CAP RE_ID DRAW_BALANCE CONFIRMED [EQUITY_ID ...]
 
 Amounts are the raw Balance Sheet text (blank is zero). `plan` adds the Net Income
 texts to RE before applying the rule. Account ids are plain
-decimal numbers (no leading zeros); EQUITY_IDS is comma-separated, empty for none; `-`
-means no account chosen; CONFIRMED is `true` or `false`. Every answer is one JSON
+decimal numbers (no leading zeros). Each equity id is its own argument, so no id can be split;
+an equity id or RE_ID that is not a plain id is `bad_id`. DRAW and CAP are the setup page's
+choices: empty text means no account chosen, and any other text that is not a plain id is
+an account that is not equity (never an error), found by comparing the texts, so `01` is not
+`1`. CONFIRMED is `true` or `false`. Every answer is one JSON
 object on one line. Every amount is given as `{"cents":N,"text":"D.CC"}`, the text being
 `showCents` (which `showCents_parses` proves reads back to N). `amount` also gives
 `"draw_needs_confirmation"` (`drawNeedsConfirmation` of the amount). `plan` also gives the
@@ -89,16 +94,19 @@ def amount (field text : String) : Except String Int :=
   | .error e => .error (errJson (errName e) field text)
 
 /-- An account id: ASCII digits, written the way `toString` writes the number. -/
+def isId (text : String) : Bool :=
+  decide (Digits text.toList ∧ toString (digitsVal text.toList) = text)
+
 def accountId (field text : String) : Except String Nat :=
-  let cs := text.toList
-  if Digits cs ∧ toString (digitsVal cs) = text then .ok (digitsVal cs)
-  else .error (errJson "bad_id" field text)
+  if isId text then .ok (digitsVal text.toList) else .error (errJson "bad_id" field text)
 
-def optionalId (field text : String) : Except String (Option Nat) :=
-  if text = "-" then .ok none else (some <$> accountId field text)
-
-def ids (field text : String) : Except String (List Nat) :=
-  if text = "" then .ok [] else (text.splitOn ",").mapM (accountId field)
+/-- The setup page's choice as the number `accept` compares. Text that is no id is an account
+that is in no list and equal to no id (as when the texts were compared): it gets a number
+above every id in play, the same number for the same text. -/
+def choiceNat (base : Nat) (firstBad text : String) : Option Nat :=
+  if text = "" then none
+  else if isId text then some (digitsVal text.toList)
+  else some (if text = firstBad then base else base + 1)
 
 def run : List String → Except String String
   | ["amount", t] => do
@@ -116,16 +124,18 @@ def run : List String → Except String String
       ",\"retained\":" ++ amountJson (r + n) ++ ",\"draw\":" ++ amountJson d ++
       ",\"cap\":" ++ amountJson c ++ ",\"drawn\":" ++ amountJson (-d) ++
       ",\"draw_needs_confirmation\":" ++ toString (decide (drawNeedsConfirmation d)) ++ "}"
-  | ["accept", draw, cap, equity, re, bal, confirmed] => do
-    let d ← optionalId "draw" draw
-    let c ← optionalId "cap" cap
-    let e ← ids "equity" equity
+  | "accept" :: draw :: cap :: re :: bal :: confirmed :: equity => do
+    let e ← equity.mapM (accountId "equity")
     let r ← accountId "re" re
     let b ← amount "draw_balance" bal
     let conf ← match confirmed with
       | "true" => pure true
       | "false" => pure false
       | _ => throw (errJson "format" "confirmed" confirmed)
+    let base := (r :: e ++ ([draw, cap].filter isId).map (fun t => digitsVal t.toList)).foldl max 0 + 1
+    let firstBad := ([draw, cap].find? (fun t => t ≠ "" && !isId t)).getD ""
+    let d := choiceNat base firstBad draw
+    let c := choiceNat base firstBad cap
     return "{\"verdict\":\"" ++ problemName (accept d c e r b conf) ++ "\"}"
   | _ => .error "usage"
 
@@ -133,6 +143,6 @@ def main (args : List String) : IO UInt32 := do
   match run args with
   | .ok out => IO.println out; return 0
   | .error "usage" =>
-    IO.eprintln "usage: qbo_rule amount TEXT | plan RE DRAW CAP [NI ...] | accept DRAW CAP EQUITY RE BAL CONFIRMED"
+    IO.eprintln "usage: qbo_rule amount TEXT | plan RE DRAW CAP [NI ...] | accept DRAW CAP RE BAL CONFIRMED [EQUITY ...]"
     return 2
   | .error json => IO.println json; return 0

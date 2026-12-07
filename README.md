@@ -197,10 +197,14 @@ Human judgment is required for several definitions in the Lean file:
   the Retained Earnings, Owner's Draw, Paid-In Capital and Net Income rows, matches each
   journal line's account to the QuickBooks account you chose, and posts the entry. No proof covers that code; unit tests do. Python does no
   arithmetic on amounts and compares none: it passes the amount text to the program and
-  uses the program's answers as they come.
-- **The program's wrapper.** The part of `qbo_rule` that reads its command line and prints
-  the answer as one line of JSON text is ordinary Lean code with no proof. The unit tests run
-  the real program through it. The Lean compiler, which turns the proved code into the
+  uses the program's answers as they come. The one conversion is in `post_entry`, which turns
+  the program's amount text (such as `7000.00`) into a number, because QuickBooks' API takes
+  the amount as a number.
+- **The program's wrapper.** `Main.lean`, the part of `qbo_rule` around the proved code, is
+  ordinary Lean code with no proof. Besides reading the command line and printing the answer
+  as one line of JSON text, it adds the Net Income rows to retained earnings, checks that
+  account Ids are plain numbers, and names the journal lines and JSON fields. The unit tests
+  run the real program through it. The Lean compiler, which turns the proved code into the
   program, is trusted.
 - **That the rule is the right accounting.** The proofs take the judgments listed above as
   given. They show the program follows them, not that they are correct.
@@ -221,7 +225,7 @@ qbo_sole_close is free, open-source software under the MIT License. Each company
 
 To install it:
 
-1. Download `QBO-Sole-Close-mac.zip` from the [latest release](https://github.com/daguilarc/qbo_sole_close/releases/latest). Open the zip and drag **QBO Sole Close** into your Applications folder. The rule program inside the app was tested on macOS 27.0.1 on an Apple-silicon Mac. Its math library (GMP) is built for macOS 15, and nothing older than macOS 27 was tested. The app opens on Intel Macs only when it is built with the Intel version of the program that GitHub's Intel Mac runner builds (`build_app.sh`); no run on an Intel Mac is recorded yet.
+1. Download `QBO-Sole-Close-mac.zip` from the [latest release](https://github.com/daguilarc/qbo_sole_close/releases/latest). Open the zip and drag **QBO Sole Close** into your Applications folder. The program as built on the author's Mac was tested on macOS 27.0.1 on an Apple-silicon Mac; the copy inside the app was not itself tested. Its math library (GMP) is built for macOS 15, and nothing older than macOS 27 was tested. The app opens on Intel Macs only when it is built with the Intel version of the program that GitHub's Intel Mac runner builds (`build_app.sh`); no run on an Intel Mac is recorded yet.
 2. Open it for the first time. The app is not signed by Apple, so macOS blocks it. Double-click it once. Then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to QBO Sole Close. After that it opens normally. Apple charges for signing, so the app stays unsigned; the release notes list the zip's SHA-256 fingerprint (an optional check), and the source code is public on GitHub.
 
 Before the app can connect, create your own Intuit app:
@@ -276,8 +280,8 @@ you build once (step 4).
    cd ..
    ```
    elan reads `formal/lean-toolchain` and fetches Lean 4.32.0. If `lake` is not found, run
-   `export PATH="$HOME/.elan/bin:$PATH"` and repeat the build. `lake build qbo_rule` compiles
-   6 Lean files and does not build Mathlib, but it first downloads the source of every
+   `export PATH="$HOME/.elan/bin:$PATH"` and repeat the build. `lake build qbo_rule` runs
+   6 build steps (one package setup step, two Lean files, two C compiles, one link) and does not build Mathlib, but it first downloads the source of every
    package named in `formal/lake-manifest.json`: about 711 MB, which took 43 seconds on the
    machine it was measured on, and it needs git and a network connection. The program lands
    in `formal/.lake/build/bin/qbo_rule`. The script looks for it there, or at the path in the

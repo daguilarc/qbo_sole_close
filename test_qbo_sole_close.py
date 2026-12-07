@@ -159,9 +159,11 @@ class FakeQBO:
     def __init__(self, existing=()):
         self.existing = list(existing)
         self.calls = []
+        self.queries = []
         self.cfg = {"owners_draw_account_id": "2", "paid_in_capital_account_id": "3"}
 
     def query(self, sql):
+        self.queries.append(sql)
         return {"JournalEntry": self.existing}
 
     def request(self, method, path, params=None, body=None):
@@ -246,6 +248,41 @@ class RunCloseOutputTests(unittest.TestCase):
                 self.assertIn(named, str(ctx.exception))
                 self.assertEqual(qbo.calls, [])
 
+    def test_hand_edited_config_cannot_post_to_accounts_that_fail_the_checks(self):
+        # The saved choices are checked by the program's `accept` at close time too, not only on
+        # the setup page, before QuickBooks is asked anything else and before posting.
+        import contextlib, io
+        from qbo_sole_close import PROBLEM_MESSAGES, run_close
+        for draw_id, cap_id, verdict in (("2", "2", "same"), ("2", "1", "retained_earnings"),
+                                         ("1", "3", "retained_earnings")):
+            for post in (True, False):
+                qbo = FakeQBO()
+                qbo.cfg = {"owners_draw_account_id": draw_id, "paid_in_capital_account_id": cap_id}
+                with self.subTest(draw=draw_id, cap=cap_id, post=post):
+                    with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                        run_close(qbo, fake_books("5000", "-7000", "10000"), post=post)
+                    self.assertIn(PROBLEM_MESSAGES[verdict], str(ctx.exception.code))
+                    self.assertEqual((qbo.calls, qbo.queries), ([], []))
+
+    def test_null_amount_reads_as_blank_and_number_is_refused_as_bad_text(self):
+        import contextlib, io
+        from qbo_sole_close import run_close
+        qbo, out = FakeQBO(), io.StringIO()
+        books = fake_books(None, "-7000", "10000")
+        books.rows[-1] = ("Net Income", None, None)
+        with contextlib.redirect_stdout(out):
+            run_close(qbo, books, post=False)
+        self.assertIn("Retained Earnings (incl. 0.00 net income): 0.00", out.getvalue())
+        for where in range(4):   # each account row and the Net Income row
+            books = fake_books("5000", "-7000", "10000")
+            books.rows[where] = (books.rows[where][0], books.rows[where][1], 12.5)
+            qbo = FakeQBO()
+            with self.subTest(row=books.rows[where][0]):
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError) as ctx:
+                    run_close(qbo, books, post=True)
+                self.assertIn("Amount 12.5 is not a plain amount", str(ctx.exception))
+                self.assertEqual(qbo.calls, [])
+
     def test_planned_posts(self):
         self.assertEqual(self.run_close(fake_books("5000", "-7000", "10000")), (
             HEAD.format("5000.00", "-7000.00", "10000.00") + PLAN +
@@ -277,6 +314,37 @@ class ErrorReportingTests(unittest.TestCase):
         self.assertIn("'1e2'", ctx.exception.code)
         self.assertIn("Nothing was posted.", ctx.exception.code)
         self.assertIn("'1e2'", self.log.read_text())
+
+    def test_program_failures_are_logged_and_end_with_a_plain_message(self):
+        # A crash, output that is not JSON, a timeout and a program that cannot start.
+        import subprocess
+        bad = temp_dir(self)
+        crash, junk = bad / "crash", bad / "junk"
+        crash.write_text("#!/bin/sh\necho oops >&2\nexit 3\n")
+        junk.write_text("#!/bin/sh\necho not-json\n")
+        noexec = bad / "noexec"
+        noexec.write_text("#!/bin/sh\n")
+        for f in (crash, junk):
+            f.chmod(0o755)
+        noexec.chmod(0o644)
+        cases = [(str(crash), None, "failed (3)"), (str(junk), None, "not JSON"),
+                 (str(junk), subprocess.TimeoutExpired("qbo_rule", 30), "did not answer"),
+                 (str(noexec), None, "could not be run")]   # a file that is not executable
+        for program, boom, said in cases:
+            with self.subTest(said=said):
+                self.log.unlink(missing_ok=True)
+                import contextlib
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(self.mock.patch.dict(os.environ, {"QBO_RULE": program}))
+                    stack.enter_context(self.mock.patch.object(self.q, "run_command",
+                                                               side_effect=lambda: self.q.amount("1.00")))
+                    if boom:
+                        stack.enter_context(self.mock.patch.object(self.q.subprocess, "run", side_effect=boom))
+                    with self.assertRaises(SystemExit) as ctx:
+                        self.q.main()
+                self.assertIn(said, ctx.exception.code)
+                self.assertIn("Nothing was posted.", ctx.exception.code)
+                self.assertIn(said, self.log.read_text())
 
     def test_api_error_includes_intuit_tid(self):
         import email.message, io, time, urllib.error
@@ -452,6 +520,17 @@ class SetupPageTests(unittest.TestCase):
         self.assertIn("boom", body)
         self.assertIn("Reconnect", body)
         self.assertEqual(self.http("GET", "/")[0], 200)
+
+    def test_missing_program_is_shown_without_a_reconnect_button(self):
+        # Reconnecting to QuickBooks cannot bring back a missing program.
+        from unittest import mock
+        self.connected()
+        with mock.patch.dict(os.environ, {"QBO_RULE": "/nonexistent/qbo_rule"}):
+            status, body = self.http("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("qbo_rule was not found", body)
+        self.assertNotIn("Reconnect to QuickBooks", body)
+        self.assertIn("Change app keys", body)
 
     def test_same_account_twice_is_refused(self):
         self.connected()
@@ -810,6 +889,31 @@ class AcceptVerdictNamesTests(unittest.TestCase):
         for args, want in cases:
             self.assertEqual(accept(*args), want, args)
 
+    def test_a_choice_that_is_not_an_account_id_is_not_an_equity_account(self):
+        # A hand-edited form can send any text; it was "not an equity account" before the program
+        # took over, never an error. Texts are compared as text: "01" is not "1".
+        eq = ["1", "2", "3"]
+        cases = [(("abc", "2", eq, "4", "0", False), "not_equity"),
+                 (("1", "abc", eq, "4", "0", False), "not_equity"),
+                 (("1,2", "3", eq, "4", "0", False), "not_equity"),
+                 (("2", "3,3", eq, "4", "0", False), "not_equity"),
+                 (("01", "2", eq, "4", "0", False), "not_equity"),
+                 (("-", "2", eq, "4", "0", False), "not_equity"),
+                 ((" 2", "3", eq, "4", "0", False), "not_equity"),
+                 (("abc", "abc", eq, "4", "0", False), "same"),
+                 (("abc", "abd", eq, "4", "0", False), "not_equity"),
+                 (("4", "abc", eq, "4", "0", False), "retained_earnings"),
+                 (("abc", "4", eq, "4", "0", False), "retained_earnings"),
+                 (("abc", None, eq, "4", "0", False), "missing"),
+                 (("", "2", eq, "4", "0", False), "missing")]
+        for args, want in cases:
+            self.assertEqual(accept(*args), want, args)
+
+    def test_an_equity_id_with_a_comma_is_not_split_into_two_ids(self):
+        # "1,2" was read as the two ids 1 and 2, so choosing account 1 was accepted.
+        with self.assertRaises(ValueError):
+            accept("1", "3", ["1,2", "3"], "4", "0", False)
+
 
 class RuleProgramTests(unittest.TestCase):
     def test_missing_program_stops_with_a_message_on_how_to_build_it(self):
@@ -830,6 +934,52 @@ class RuleProgramTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"QBO_RULE": str(fake)}):
             self.assertEqual(q.amount("anything").cents, 7)
 
+    def test_program_older_than_the_lean_files_is_refused_when_run_from_source(self):
+        import time
+        from unittest import mock
+        import qbo_sole_close as q
+        root = temp_dir(self)
+        (root / "formal" / ".lake" / "build" / "bin").mkdir(parents=True)
+        prog = root / "formal" / ".lake" / "build" / "bin" / "qbo_rule"
+        prog.write_text('#!/bin/sh\necho \'{"cents":5,"text":"0.05","draw_needs_confirmation":false}\'\n')
+        prog.chmod(0o755)
+        sources = [root / "formal" / "QboRule.lean", root / "formal" / "Main.lean"]
+        for f in sources:
+            f.write_text("-- lean")
+        env = {k: v for k, v in os.environ.items() if k != "QBO_RULE"}
+        now = time.time()
+        for newer in sources:   # either file changed after the program was built
+            for f in sources:
+                os.utime(f, (now - 100, now - 100))
+            os.utime(newer, (now, now))
+            os.utime(prog, (now - 50, now - 50))
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(q, "HERE", root):
+                with self.assertRaises(SystemExit) as ctx:
+                    q.amount("1.00")
+            self.assertIn("older than", ctx.exception.code)
+            self.assertIn("lake build qbo_rule", ctx.exception.code)
+        for f in sources:
+            os.utime(f, (now - 100, now - 100))
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(q, "HERE", root):
+            self.assertEqual(q.amount("1.00").cents, 5)   # built after the Lean files: used
+        for f in sources:   # a program named by QBO_RULE is the owner's choice, not checked
+            os.utime(f, (now + 100, now + 100))
+        with mock.patch.dict(os.environ, {"QBO_RULE": str(prog)}), mock.patch.object(q, "HERE", root):
+            self.assertEqual(q.amount("1.00").cents, 5)
+
+    def test_app_without_its_program_says_to_reinstall_not_to_build(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        env = {k: v for k, v in os.environ.items() if k != "QBO_RULE"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(q.sys, "frozen", True, create=True), \
+                mock.patch.object(q.sys, "_MEIPASS", str(temp_dir(self)), create=True):
+            with self.assertRaises(SystemExit) as ctx:
+                q.amount("1.00")
+        self.assertIn("missing from this app", ctx.exception.code)
+        self.assertIn("releases/latest", ctx.exception.code)
+        self.assertNotIn("lake build", ctx.exception.code)
+
     def test_app_runs_the_program_bundled_inside_it(self):
         from unittest import mock
         import qbo_sole_close as q
@@ -840,7 +990,7 @@ class RuleProgramTests(unittest.TestCase):
                 mock.patch.object(q.sys, "_MEIPASS", str(bundle), create=True):
             with self.assertRaises(SystemExit) as ctx:   # the app without its program says so
                 q.amount("1.00")
-            self.assertIn("qbo_rule was not found in this app", ctx.exception.code)
+            self.assertIn("missing from this app", ctx.exception.code)
             fake = bundle / "qbo_rule"
             fake.write_text('#!/bin/sh\necho \'{"cents":9,"text":"0.09","draw_needs_confirmation":false}\'\n')
             fake.chmod(0o755)

@@ -136,7 +136,8 @@ change. Fixes, settled by Claude:
 1. **README truth.** Name the program's unproved wrapper code exactly: it adds the Net Income
    rows to retained earnings, checks account Ids, and names lines and fields, besides reading
    the command line and printing JSON; drop "nothing else" from `Main.lean`. "6 Lean files"
-   becomes "6 build steps (two Lean files, two C compiles, one link)". The app sentence says
+   becomes "6 build steps (one package setup step, two Lean files, two C compiles, one link)"
+   (corrected: the first wording added up to 5). The app sentence says
    the program built here was tested on macOS 27.0.1, not the copy inside the app. Note that
    `post_entry` turns the program's text into a number for QuickBooks.
 2. **The year-end job checks the accounts.** `run_close` (used by `close` and `dry-run`) runs
