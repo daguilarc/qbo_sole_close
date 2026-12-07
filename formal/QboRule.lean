@@ -13,7 +13,7 @@ inductive Acct where
   | retainedEarnings
   | paidInCapital
   | ownersDraw
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Judgment: a credit balance in Owner's Draw is owner contributions and is
 closed to Paid-In Capital. Ruled by the owner of this repo, 2026-11-15. -/
@@ -24,12 +24,12 @@ inductive Outcome where
   | insufficient                -- error: draw exceeds available capital
   | post (fromRE fromCap : Nat)   -- post the closing entry
   | reclassify (amt : Nat)        -- post the reclassification entry
-  deriving DecidableEq, Repr
+  deriving Repr
 
 /-- The closing rule. -/
 def plan (re draw cap : Int) : Outcome :=
   if positiveDrawIsContribution draw then .reclassify draw.toNat
-  else if re ≤ 0 ∨ -draw ≤ 0 then .nothing
+  else if re ≤ 0 ∨ draw = 0 then .nothing
   else if -draw > re ∧ -draw - re > cap then .insufficient
   else .post (min re (-draw)).toNat (-draw - min re (-draw)).toNat
 
@@ -37,21 +37,18 @@ def plan (re draw cap : Int) : Outcome :=
 inductive Side where
   | debit
   | credit
-  deriving DecidableEq, Repr
 
 /-- One journal line: account, side, cents. -/
 structure Line where
   acct : Acct
   side : Side
   cents : Nat
-  deriving DecidableEq, Repr
 
-/-- The journal lines of an outcome. Same as Pacioli's `closingEntries` and
-`reclassEntries`, except that a zero Paid-In Capital line is left out of the closing
+/-- The journal lines of an outcome. Same as `closingEntries` and `reclassEntries`
+(defined in `QboSoleClose.lean`, from Pacioli's entries), except that a zero Paid-In Capital line is left out of the closing
 entry (`qbo_sole_close.py` always did). -/
 def lines : Outcome → List Line
-  | .nothing => []
-  | .insufficient => []
+  | .nothing | .insufficient => []
   | .reclassify a => [⟨.ownersDraw, .debit, a⟩, ⟨.paidInCapital, .credit, a⟩]
   | .post a b =>
     if b = 0 then [⟨.retainedEarnings, .debit, a⟩, ⟨.ownersDraw, .credit, a + b⟩]
@@ -68,7 +65,6 @@ abbrev drawNeedsConfirmation (bal : Int) : Prop := bal > 0
 
 inductive Problem where
   | ok | missing | same | retainedEarnings | notEquity | unconfirmedPositiveDraw
-  deriving DecidableEq, Repr
 
 /-- What the setup page says about a selection, checked in this order. -/
 def accept (draw cap : Option Nat) (equity : List Nat) (re : Nat) (drawBal : Int)
@@ -89,7 +85,6 @@ anything else. -/
 inductive AmountError where
   | subCent
   | format
-  deriving DecidableEq, Repr
 
 /-- An ASCII digit `0`–`9` and nothing else (no other script's digits). -/
 def isDigit (c : Char) : Bool := decide (48 ≤ c.toNat ∧ c.toNat ≤ 57)
@@ -104,13 +99,8 @@ def Digits (ds : List Char) : Prop := ds ≠ [] ∧ ∀ c ∈ ds, isDigit c = tr
 instance (ds : List Char) : Decidable (Digits ds) := by unfold Digits; infer_instance
 
 /-- Splits at the first non-digit: the leading digits, and what follows them. -/
-def splitDigits : List Char → List Char × List Char
-  | [] => ([], [])
-  | c :: cs =>
-    if isDigit c then
-      let p := splitDigits cs
-      (c :: p.1, p.2)
-    else ([], c :: cs)
+def splitDigits (cs : List Char) : List Char × List Char :=
+  (cs.takeWhile isDigit, cs.dropWhile isDigit)
 
 /-- The cents of an amount text without its sign: `digits`, or `digits.d`, or
 `digits.dd`. -/
@@ -121,8 +111,7 @@ def parseMagnitude (cs : List Char) : Except AmountError Nat :=
     | [] => .ok (digitsVal p.1 * 100)
     | '.' :: d =>
       if Digits d then
-        if d.length = 1 then .ok (digitsVal p.1 * 100 + digitsVal d * 10)
-        else if d.length = 2 then .ok (digitsVal p.1 * 100 + digitsVal d)
+        if d.length ≤ 2 then .ok (digitsVal p.1 * 100 + digitsVal d * (if d.length = 1 then 10 else 1))
         else .error .subCent
       else .error .format
     | _ => .error .format
@@ -139,7 +128,7 @@ def parseAmount (cs : List Char) : Except AmountError Int :=
 
 /-- The digit character for `n % 10`. -/
 def digitChar (n : Nat) : Char :=
-  ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].getD (n % 10) '0'
+  Nat.digitChar (n % 10)
 
 /-- The decimal digits of `n`, most significant first (never empty). -/
 def natDigits (n : Nat) : List Char :=

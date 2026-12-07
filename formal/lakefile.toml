@@ -3,7 +3,6 @@ defaultTargets = ["QboSoleClose"]
 
 [leanOptions]
 autoImplicit = false
-relaxedAutoImplicit = false
 
 # Pacioli: a verified core of accounting mechanics in Lean 4.
 # https://github.com/agpalindrome/pacioli — Copyright 2026 Otto Hermann, Apache-2.0.

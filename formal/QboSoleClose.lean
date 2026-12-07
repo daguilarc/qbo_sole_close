@@ -329,9 +329,7 @@ they balance. -/
 theorem lines_form_transaction (o : Outcome) :
     ∃ t : Transaction Acct Unit ℕ Unit, t.entries = (lines o).map Line.toEntry := by
   cases o with
-  | nothing =>
-    exact ⟨⟨[], by intro c; simp [totalDebits, totalCredits]⟩, by simp [lines]⟩
-  | insufficient =>
+  | nothing | insufficient =>
     exact ⟨⟨[], by intro c; simp [totalDebits, totalCredits]⟩, by simp [lines]⟩
   | reclassify a => exact ⟨reclassTxn a, (lines_reclassify a).symm⟩
   | post a b =>
@@ -420,19 +418,15 @@ theorem splitDigits_spec (cs : List Char) :
     (splitDigits cs).1 ++ (splitDigits cs).2 = cs ∧
     (∀ c ∈ (splitDigits cs).1, isDigit c = true) ∧
     (∀ c r, (splitDigits cs).2 = c :: r → isDigit c = false) := by
+  refine ⟨by simp [splitDigits], fun c hc => List.all_eq_true.1 List.all_takeWhile c hc, ?_⟩
   induction cs with
   | nil => simp [splitDigits]
-  | cons c cs ih =>
-    unfold splitDigits
-    by_cases h : isDigit c = true
-    · simp only [h, if_true]
-      obtain ⟨i1, i2, i3⟩ := ih
-      refine ⟨by simp [i1], ?_, i3⟩
-      intro x hx
-      rcases List.mem_cons.1 hx with rfl | hx
-      · exact h
-      · exact i2 x hx
-    · simp [h]
+  | cons x xs ih =>
+    intro c r h
+    by_cases hx : isDigit x = true
+    · exact ih c r (by simpa [splitDigits, hx] using h)
+    · simp [splitDigits, hx] at h
+      simp [h.1] at hx; exact hx
 
 /-- Conversely, digits followed by a rest that does not start with a digit split
 there. -/
@@ -446,6 +440,7 @@ theorem splitDigits_append (w r : List Char) (hw : ∀ c ∈ w, isDigit c = true
   | cons c w ih =>
     have hc : isDigit c = true := hw c (by simp)
     have := ih (fun x hx => hw x (by simp [hx]))
+    simp only [splitDigits, Prod.mk.injEq] at this
     simp [splitDigits, hc, this]
 
 theorem fracText_head (frac : Option (List Char)) :
@@ -483,17 +478,12 @@ theorem parseMagnitude_ok_iff (cs : List Char) (n : Nat) :
         by_cases hdot : c = '.'
         · subst hdot
           by_cases hd : Digits r
-          · by_cases h1 : r.length = 1
-            · simp [hw, hd, h1] at h
+          · by_cases hl : r.length ≤ 2
+            · simp [hw, hd, hl] at h
               refine ⟨w, some r, ⟨hw, hdig⟩, ?_, by simpa [fracText] using hcat.symm, ?_⟩
-              · intro d hd'; cases hd'; exact ⟨hd, by omega⟩
-              · simp [magnitude, h1, ← h]
-            · by_cases h2 : r.length = 2
-              · simp [hw, hd, h2] at h
-                refine ⟨w, some r, ⟨hw, hdig⟩, ?_, by simpa [fracText] using hcat.symm, ?_⟩
-                · intro d hd'; cases hd'; exact ⟨hd, by omega⟩
-                · simp [magnitude, h1, ← h]
-              · simp [hw, hd, h1, h2] at h
+              · intro d hd'; cases hd'; exact ⟨hd, hl⟩
+              · simp [magnitude, ← h]
+            · simp [hw, hd, hl] at h
           · simp [hw, hd] at h
         · simp [hw, hdot] at h
   · rintro ⟨whole, frac, ⟨hne, hdig⟩, hfrac, rfl, rfl⟩
@@ -506,10 +496,7 @@ theorem parseMagnitude_ok_iff (cs : List Char) (n : Nat) :
       obtain ⟨⟨hdne, hddig⟩, hlen⟩ := hfrac d rfl
       have hdd : Digits d := ⟨hdne, hddig⟩
       have hl : d.length ≠ 0 := fun h => hdne (List.length_eq_zero_iff.1 h)
-      by_cases h1 : d.length = 1
-      · simp [hne, fracText, hdd, h1, magnitude]
-      · have h2 : d.length = 2 := by omega
-        simp [hne, fracText, hdd, h2, magnitude]
+      simp [hne, fracText, hdd, hlen, magnitude]
 
 /-- What `parseMagnitude` refuses as sub-cent. -/
 theorem parseMagnitude_subCent_iff (cs : List Char) :
@@ -531,28 +518,41 @@ theorem parseMagnitude_subCent_iff (cs : List Char) :
         by_cases hdot : c = '.'
         · subst hdot
           by_cases hd : Digits r
-          · by_cases h1 : r.length = 1
-            · simp [hw, hd, h1] at h
-            · by_cases h2 : r.length = 2
-              · simp [hw, hd, h2] at h
-              · have hl : r.length ≠ 0 := fun h0 => hd.1 (List.length_eq_zero_iff.1 h0)
-                exact ⟨w, r, ⟨hw, hdig⟩, hd, by omega, by simpa [fracText] using hcat.symm⟩
+          · by_cases hl : r.length ≤ 2
+            · simp [hw, hd, hl] at h
+            · exact ⟨w, r, ⟨hw, hdig⟩, hd, by omega, by simpa [fracText] using hcat.symm⟩
           · simp [hw, hd] at h
         · simp [hw, hdot] at h
   · rintro ⟨whole, d, ⟨hne, hdig⟩, hd, hlen, rfl⟩
     have hs := splitDigits_append whole (fracText (some d)) hdig (fracText_head (some d))
     unfold parseMagnitude
     rw [hs]
-    have h1 : d.length ≠ 1 := by omega
-    have h2 : d.length ≠ 2 := by omega
-    simp [hne, fracText, hd, h1, h2]
+    have hl : ¬ d.length ≤ 2 := by omega
+    simp [hne, fracText, hd, hl]
 
-theorem parseAmount_neg (rest : List Char) :
-    parseAmount ('-' :: rest) = (parseMagnitude rest).map fun n => -(n : Int) := rfl
+/-- `parseAmount` reads an optional `-`, then the magnitude. -/
+theorem parseAmount_split (c : Char) (tl : List Char) :
+    ∃ (neg : Bool) (rest : List Char), c :: tl = (if neg then ['-'] else []) ++ rest ∧
+      parseAmount (c :: tl) = (parseMagnitude rest).map fun n => if neg then -(n : Int) else (n : Int) := by
+  by_cases hc : c = '-'
+  · subst hc; exact ⟨true, tl, rfl, rfl⟩
+  · exact ⟨false, c :: tl, rfl, by simp [parseAmount, hc]⟩
 
-theorem parseAmount_unsigned (c : Char) (tl : List Char) (hc : c ≠ '-') :
-    parseAmount (c :: tl) = (parseMagnitude (c :: tl)).map fun n => (n : Int) := by
-  simp [parseAmount, hc]
+/-- The same for text built by `amountText`. -/
+theorem parseAmount_amountText (neg : Bool) (whole : List Char) (frac : Option (List Char))
+    (hw : Digits whole) :
+    parseAmount (amountText neg whole frac) =
+      (parseMagnitude (whole ++ fracText frac)).map fun n => if neg then -(n : Int) else (n : Int) := by
+  cases neg
+  · obtain ⟨hne, hdig⟩ := hw
+    cases whole with
+    | nil => exact absurd rfl hne
+    | cons c tl =>
+      have hc : c ≠ '-' := by
+        have := hdig c (by simp)
+        intro h; subst h; simp [isDigit] at this
+      simp [amountText, parseAmount, hc]
+  · rfl
 
 /-- A1: the parser accepts exactly the plain format and returns its value in cents. -/
 theorem parseAmount_ok_iff (cs : List Char) (v : Int) :
@@ -564,43 +564,20 @@ theorem parseAmount_ok_iff (cs : List Char) (v : Int) :
       simp [parseAmount] at h
       exact Or.inl ⟨rfl, h.symm⟩
     | cons c tl =>
-      by_cases hc : c = '-'
-      · subst hc
-        rw [parseAmount_neg] at h
-        cases hm : parseMagnitude tl with
-        | error e => simp [hm, Except.map] at h
-        | ok n =>
-          simp [hm, Except.map] at h
-          obtain ⟨whole, frac, hw, hf, htl, hn⟩ := (parseMagnitude_ok_iff tl n).1 hm
-          exact Or.inr ⟨true, whole, frac, hw, hf, by simp [amountText, htl],
-            by simp [amountCents, ← hn, ← h]⟩
-      · rw [parseAmount_unsigned c tl hc] at h
-        cases hm : parseMagnitude (c :: tl) with
-        | error e => simp [hm, Except.map] at h
-        | ok n =>
-          simp [hm, Except.map] at h
-          obtain ⟨whole, frac, hw, hf, htl, hn⟩ := (parseMagnitude_ok_iff _ n).1 hm
-          exact Or.inr ⟨false, whole, frac, hw, hf, by simp [amountText, htl],
-            by simp [amountCents, ← hn, ← h]⟩
+      obtain ⟨neg, rest, hcs, hp⟩ := parseAmount_split c tl
+      rw [hp] at h
+      cases hm : parseMagnitude rest with
+      | error e => simp [hm, Except.map] at h
+      | ok n =>
+        simp [hm, Except.map] at h
+        obtain ⟨whole, frac, hw, hf, hrest, hn⟩ := (parseMagnitude_ok_iff rest n).1 hm
+        exact Or.inr ⟨neg, whole, frac, hw, hf, by simp [amountText, ← hrest, hcs],
+          by simp [amountCents, ← hn, ← h]⟩
   · rintro (⟨rfl, rfl⟩ | ⟨neg, whole, frac, hw, hf, rfl, rfl⟩)
     · rfl
-    · have hm := (parseMagnitude_ok_iff (whole ++ fracText frac) (magnitude whole frac)).2
-        ⟨whole, frac, hw, hf, rfl, rfl⟩
-      cases neg
-      · obtain ⟨hne, hdig⟩ := hw
-        cases whole with
-        | nil => exact absurd rfl hne
-        | cons c tl =>
-          have hc : c ≠ '-' := by
-            have := hdig c (by simp)
-            intro h; subst h; simp [isDigit] at this
-          simp only [amountText, amountCents, List.cons_append, List.nil_append, Bool.false_eq_true,
-            if_false] at hm ⊢
-          rw [parseAmount_unsigned c _ hc]
-          simp_all [Except.map]
-      · simp only [amountText, amountCents, if_true, List.singleton_append]
-        rw [parseAmount_neg, hm]
-        rfl
+    · rw [parseAmount_amountText neg whole frac hw,
+        (parseMagnitude_ok_iff _ _).2 ⟨whole, frac, hw, hf, rfl, rfl⟩]
+      cases neg <;> rfl
 
 /-- A2: it refuses with `subCent` exactly the sub-cent text. -/
 theorem parseAmount_subCent_iff (cs : List Char) :
@@ -610,41 +587,19 @@ theorem parseAmount_subCent_iff (cs : List Char) :
     cases cs with
     | nil => simp [parseAmount] at h
     | cons c tl =>
-      by_cases hc : c = '-'
-      · subst hc
-        rw [parseAmount_neg] at h
-        cases hm : parseMagnitude tl with
-        | ok n => simp [hm, Except.map] at h
-        | error e =>
-          simp [hm, Except.map] at h
-          subst h
-          obtain ⟨whole, d, hw, hd, hl, htl⟩ := (parseMagnitude_subCent_iff tl).1 hm
-          exact ⟨true, whole, d, hw, hd, hl, by simp [amountText, fracText, htl]⟩
-      · rw [parseAmount_unsigned c tl hc] at h
-        cases hm : parseMagnitude (c :: tl) with
-        | ok n => simp [hm, Except.map] at h
-        | error e =>
-          simp [hm, Except.map] at h
-          subst h
-          obtain ⟨whole, d, hw, hd, hl, htl⟩ := (parseMagnitude_subCent_iff _).1 hm
-          exact ⟨false, whole, d, hw, hd, hl, by simp [amountText, fracText, htl]⟩
+      obtain ⟨neg, rest, hcs, hp⟩ := parseAmount_split c tl
+      rw [hp] at h
+      cases hm : parseMagnitude rest with
+      | ok n => simp [hm, Except.map] at h
+      | error e =>
+        simp [hm, Except.map] at h
+        subst h
+        obtain ⟨whole, d, hw, hd, hl, hrest⟩ := (parseMagnitude_subCent_iff rest).1 hm
+        exact ⟨neg, whole, d, hw, hd, hl, by simp [amountText, ← hrest, hcs]⟩
   · rintro ⟨neg, whole, d, hw, hd, hl, rfl⟩
-    have hm := (parseMagnitude_subCent_iff (whole ++ fracText (some d))).2 ⟨whole, d, hw, hd, hl, rfl⟩
-    cases neg
-    · obtain ⟨hne, hdig⟩ := hw
-      cases whole with
-      | nil => exact absurd rfl hne
-      | cons c tl =>
-        have hc : c ≠ '-' := by
-          have := hdig c (by simp)
-          intro h; subst h; simp [isDigit] at this
-        simp only [amountText, List.cons_append, List.nil_append, Bool.false_eq_true,
-          if_false] at hm ⊢
-        rw [parseAmount_unsigned c _ hc]
-        simp_all [Except.map]
-    · simp only [amountText, if_true, List.singleton_append]
-      rw [parseAmount_neg, hm]
-      rfl
+    rw [parseAmount_amountText neg whole (some d) hw,
+      (parseMagnitude_subCent_iff _).2 ⟨whole, d, hw, hd, hl, rfl⟩]
+    rfl
 
 /-- A3: it refuses with `format` exactly what is neither plain nor sub-cent. -/
 theorem parseAmount_format_iff (cs : List Char) :
@@ -668,8 +623,7 @@ theorem parseAmount_format_iff (cs : List Char) :
 /-! ## Amount display text parses back -/
 
 theorem digitChar_toNat (n : Nat) : (digitChar n).toNat = 48 + n % 10 := by
-  have h : ∀ k, k < 10 →
-      (['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].getD k '0').toNat = 48 + k := by decide
+  have h : ∀ k, k < 10 → (Nat.digitChar k).toNat = 48 + k := by decide
   exact h (n % 10) (by omega)
 
 theorem digitChar_isDigit (n : Nat) : isDigit (digitChar n) = true := by
@@ -724,8 +678,6 @@ theorem showCents_parses (v : Int) : parseAmount (showCents v) = .ok v := by
       rw [magnitude, hn, hl, if_neg (by decide), hd]
       omega
     simp only [amountCents, hm]
-    by_cases hv : v < 0
-    · simp [hv]; omega
-    · simp [hv]; omega
+    by_cases hv : v < 0 <;> simp [hv] <;> omega
 
 end QboSoleClose

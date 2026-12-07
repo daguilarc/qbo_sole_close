@@ -15,7 +15,7 @@ decimal numbers (no leading zeros). Each equity id is its own argument, so no id
 an equity id or RE_ID that is not a plain id is `bad_id`. DRAW and CAP are the setup page's
 choices: empty text means no account chosen, and any other text that is not a plain id is
 an account that is not equity (never an error), found by comparing the texts, so `01` is not
-`1`. CONFIRMED is `true` or `false`. Every answer is one JSON
+`1`. CONFIRMED is `true` or `false`; any other value is a `format` error (field `confirmed`). Every answer is one JSON
 object on one line. Every amount is given as `{"cents":N,"text":"D.CC"}`, the text being
 `showCents` (which `showCents_parses` proves reads back to N). `amount` also gives
 `"draw_needs_confirmation"` (`drawNeedsConfirmation` of the amount). `plan` also gives the
@@ -24,7 +24,10 @@ balances it used: `net_income` (the sum of the NET_INCOME texts), `retained` (RE
 also has `"text"`. A refused amount is
 `{"error":"sub_cent"|"format","field":NAME,"text":THE_TEXT}` and an unusable id is
 `{"error":"bad_id","field":NAME,"text":THE_TEXT}`; the first refusal wins, in this
-order: the NET_INCOME texts, then RE, DRAW, CAP. A wrong command line prints a message on stderr and exits with 2.
+order: the NET_INCOME texts, then RE, DRAW, CAP. `accept` refuses in this order: the
+EQUITY_ids (`bad_id`), RE_ID (`bad_id`), DRAW_BALANCE (`sub_cent`/`format`), CONFIRMED (`format`);
+then its verdict is the first that applies of `missing` (DRAW or CAP empty), `same`,
+`retained_earnings`, `not_equity`, `unconfirmed_positive_draw`, else `ok`. A wrong command line prints a message on stderr and exits with 2.
 -/
 import QboRule
 
@@ -60,12 +63,15 @@ def jsonStr (s : String) : String :=
     acc ++ (if c = '"' then "\\\""
       else if c = '\\' then "\\\\"
       else if c.toNat < 32 then
-        "\\u00" ++ String.singleton (digitChar (c.toNat / 16)) ++ "" ++
-          String.singleton (['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'].getD (c.toNat % 16) '0')
+        "\\u00" ++ String.singleton (Nat.digitChar (c.toNat / 16)) ++
+          String.singleton (Nat.digitChar (c.toNat % 16))
       else String.singleton c)) "" ++ "\""
 
-def amountJson (v : Int) : String :=
-  "{\"cents\":" ++ toString v ++ ",\"text\":" ++ jsonStr (showAmount v) ++ "}"
+/-- The `cents` and `text` fields of an amount (no braces). -/
+def amountFields (v : Int) : String :=
+  "\"cents\":" ++ toString v ++ ",\"text\":" ++ jsonStr (showAmount v)
+
+def amountJson (v : Int) : String := "{" ++ amountFields v ++ "}"
 
 def lineJson (l : Line) : String :=
   "{\"account\":\"" ++ acctName l.acct ++ "\",\"side\":\"" ++ sideName l.side ++
@@ -74,15 +80,15 @@ def lineJson (l : Line) : String :=
 def linesJson (o : Outcome) : String :=
   "[" ++ ",".intercalate ((lines o).map lineJson) ++ "]"
 
-def outcomeJson (o : Outcome) : String :=
-  match o with
-  | .nothing => "{\"outcome\":\"nothing\",\"lines\":" ++ linesJson o ++ "}"
-  | .insufficient => "{\"outcome\":\"insufficient\",\"lines\":" ++ linesJson o ++ "}"
-  | .post a b =>
-    "{\"outcome\":\"post\",\"from_re\":" ++ toString a ++ ",\"from_cap\":" ++ toString b ++
-      ",\"lines\":" ++ linesJson o ++ "}"
-  | .reclassify a =>
-    "{\"outcome\":\"reclassify\",\"amount\":" ++ toString a ++ ",\"lines\":" ++ linesJson o ++ "}"
+/-- The fields of an outcome's JSON object (no braces). -/
+def outcomeFields (o : Outcome) : String :=
+  "\"outcome\":\"" ++
+  (match o with
+   | .nothing => "nothing\""
+   | .insufficient => "insufficient\""
+   | .post a b => "post\",\"from_re\":" ++ toString a ++ ",\"from_cap\":" ++ toString b
+   | .reclassify a => "reclassify\",\"amount\":" ++ toString a) ++
+  ",\"lines\":" ++ linesJson o
 
 def errJson (kind field text : String) : String :=
   "{\"error\":\"" ++ kind ++ "\",\"field\":\"" ++ field ++ "\",\"text\":" ++ jsonStr text ++ "}"
@@ -103,15 +109,15 @@ def accountId (field text : String) : Except String Nat :=
 /-- The setup page's choice as the number `accept` compares. Text that is no id is an account
 that is in no list and equal to no id (as when the texts were compared): it gets a number
 above every id in play, the same number for the same text. -/
-def choiceNat (base : Nat) (firstBad text : String) : Option Nat :=
+def choiceNat (base : Nat) (draw text : String) : Option Nat :=
   if text = "" then none
   else if isId text then some (digitsVal text.toList)
-  else some (if text = firstBad then base else base + 1)
+  else some (if text = draw then base else base + 1)
 
 def run : List String → Except String String
   | ["amount", t] => do
     let v ← amount "amount" t
-    return "{\"cents\":" ++ toString v ++ ",\"text\":" ++ jsonStr (showAmount v) ++
+    return "{" ++ amountFields v ++
       ",\"draw_needs_confirmation\":" ++ toString (decide (drawNeedsConfirmation v)) ++ "}"
   | "plan" :: re :: draw :: cap :: netIncome => do
     let ni ← netIncome.mapM (amount "net_income")
@@ -119,8 +125,7 @@ def run : List String → Except String String
     let d ← amount "draw" draw
     let c ← amount "cap" cap
     let n := ni.foldl (· + ·) 0
-    let body := outcomeJson (plan (r + n) d c)
-    return (body.dropEnd 1).toString ++ ",\"net_income\":" ++ amountJson n ++
+    return "{" ++ outcomeFields (plan (r + n) d c) ++ ",\"net_income\":" ++ amountJson n ++
       ",\"retained\":" ++ amountJson (r + n) ++ ",\"draw\":" ++ amountJson d ++
       ",\"cap\":" ++ amountJson c ++ ",\"drawn\":" ++ amountJson (-d) ++
       ",\"draw_needs_confirmation\":" ++ toString (decide (drawNeedsConfirmation d)) ++ "}"
@@ -133,9 +138,8 @@ def run : List String → Except String String
       | "false" => pure false
       | _ => throw (errJson "format" "confirmed" confirmed)
     let base := (r :: e ++ ([draw, cap].filter isId).map (fun t => digitsVal t.toList)).foldl max 0 + 1
-    let firstBad := ([draw, cap].find? (fun t => t ≠ "" && !isId t)).getD ""
-    let d := choiceNat base firstBad draw
-    let c := choiceNat base firstBad cap
+    let d := choiceNat base draw draw
+    let c := choiceNat base draw cap
     return "{\"verdict\":\"" ++ problemName (accept d c e r b conf) ++ "\"}"
   | _ => .error "usage"
 
