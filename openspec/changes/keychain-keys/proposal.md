@@ -47,3 +47,16 @@ chosen account Ids.
 5. **One review round**, including an attack on where a secret could still leak (process
    list, logs, page, files), then fix.
 6. **Rebuild the universal app** for the release.
+
+## Revision (2026-12-07), tasks 1–3 gaps settled
+
+- **"Change app keys".** The Mac app has no menu; the setup page keeps a "Change app keys"
+  button that asks the app to open the native dialog. No key passes through the page.
+- **Environment and redirect address.** The removed key form was also where the app chose
+  sandbox or production and the production redirect address. The native dialog restores
+  that: it asks sandbox or production first, then (for production) the HTTPS redirect address,
+  then the keys, and saves the non-secret choices to `config.json`. Without this, the Mac app
+  could not switch to production without hand-editing a file.
+- **Accepted as built:** the Keychain account name `tokens`; migration keeps a different value
+  already in the Keychain and says so; keys added from Terminal do not clear the saved
+  connection (the README says to reconnect after changing keys).
