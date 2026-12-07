@@ -1,6 +1,6 @@
 """Mac app entry point: double-click to open the setup page in your browser.
 
-PyInstaller bundles this file, qbo_sole_close.py, closing_rule.py and Python into
+PyInstaller bundles this file, qbo_sole_close.py, the qbo_rule program and Python into
 "QBO Sole Close.app". Your keys, connection and log live in
 ~/Library/Application Support/qbo_sole_close/.
 """

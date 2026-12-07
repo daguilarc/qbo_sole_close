@@ -1,0 +1,4 @@
+$ du -sh le7/formal/.lake   (scratch copy built by task 3, 2026-12-07)
+711M	/private/tmp/claude-501/-Users-diegoaguilar-canabal-Desktop/9361cfdc-e77f-4aa9-b6d0-4dbb073f2664/scratchpad/le7/formal/.lake
+$ du -sh le7/formal/.lake/packages/mathlib
+648M	/private/tmp/claude-501/-Users-diegoaguilar-canabal-Desktop/9361cfdc-e77f-4aa9-b6d0-4dbb073f2664/scratchpad/le7/formal/.lake/packages/mathlib

@@ -1,5 +1,6 @@
 /-
-Formal model of the sole-proprietor Owner's Draw close in `qbo_sole_close.py`.
+Proofs about the sole-proprietor Owner's Draw close that `qbo_sole_close.py` runs through
+the `qbo_rule` program.
 
 Built on **Pacioli** — "A verified core of accounting mechanics in Lean 4"
   https://github.com/agpalindrome/pacioli  (commit 06b1e85bd0339fe572dda5793dd7b8be53de7d54)
@@ -24,20 +25,19 @@ corresponds to Pacioli checking balance separately for every currency. This
 model uses one currency and does not build the group itself.
 
 Inputs are Balance Sheet balances in whole cents (`Int`, credit balances positive,
-so the Owner's Draw balance is negative when the owner withdrew cash). The
-implementation refuses sub-cent input (`to_cents` in `qbo_sole_close.py`) rather
-than rounding, so every value reaching this model is an exact number of cents.
-Outputs are Pacioli magnitudes (`ℕ` cents).
+so the Owner's Draw balance is negative when the owner withdrew cash). The program
+refuses sub-cent input (`parseAmount` in `QboRule.lean`) rather than rounding, so
+every value reaching this model is an exact number of cents. Outputs are Pacioli
+magnitudes (`ℕ` cents).
 
-The Python implementation is not generated from this model. `Spec` (below)
-states what R3–R6, R7′, R8 and R9 say about one outcome; R13 and R14 prove an
-outcome meets `Spec` exactly when it is `plan`'s, and R3–R9 are derived from
-that. `closing_rule.py` restates the same conditions as Nagini `Assert`s, and
-Nagini proves the Python rule `plan_cents` meets them for every input
-(`nagini closing_rule.py`, run by test_qbo_sole_close.py). The setup page's
-account rule works the same way: `AcceptSpec` describes each verdict, S2 and S3
-prove a verdict meets it exactly when it is `accept`'s, and Nagini proves the
-Python `accept_code` meets it.
+The program `qbo_rule` runs the definitions in `QboRule.lean` (`plan`, `lines`,
+`accept`, `parseAmount`, `showCents`); this file imports that file and proves facts
+about those same definitions, so no second copy exists. `Spec` (below) states what
+R3–R6, R7′, R8 and R9 say about one outcome; R13 and R14 prove an outcome meets
+`Spec` exactly when it is `plan`'s, and R3–R9 are derived from that. The setup page's
+account rule works the same way: `AcceptSpec` describes each verdict, and S2 and S3
+prove a verdict meets it exactly when it is `accept`'s. L1–L5 prove the journal
+lines are Pacioli's entries; A0a–A4 prove the amount parser and the amount text.
 -/
 import Pacioli
 import QboRule
@@ -56,8 +56,8 @@ def classify : Acct → AccountClass := fun _ => .claim .equity
 abbrev E := Entry Acct Unit ℕ Unit
 
 /-- The closing entry: Dr Retained Earnings `fromRE`, Dr Paid-In Capital
-`fromCap`, Cr Owner's Draw `fromRE + fromCap`. (`qbo_sole_close.py` omits the
-Paid-In Capital line when `fromCap = 0`.) -/
+`fromCap`, Cr Owner's Draw `fromRE + fromCap`. (The program's `lines` omit the
+Paid-In Capital line when `fromCap = 0`; L3.) -/
 def closingEntries (fromRE fromCap : ℕ) : List E :=
   [⟨.retainedEarnings, (), fromRE, .debit, ()⟩,
    ⟨.paidInCapital, (), fromCap, .debit, ()⟩,
@@ -138,9 +138,8 @@ structure Posting (re draw cap : Int) (a b : ℕ) : Prop where
 
 /-- What the closing rule must do with the balances `re draw cap`: the condition
 under which each kind of outcome is valid, one clause per constructor. It names
-the judgment `positiveDrawIsContribution`. `closing_rule.py` transcribes the
-same conditions as the `Assert`s in `closing_rule_spec`, which Nagini proves
-`plan_cents` meets for every input. `Spec` never mentions `plan`. -/
+the judgment `positiveDrawIsContribution`. `Spec` never mentions `plan`; R13 and
+R14 tie the two together. -/
 def Spec (re draw cap : Int) (o : Outcome) : Prop :=
   match o with
   | .nothing =>                                                   -- R7′

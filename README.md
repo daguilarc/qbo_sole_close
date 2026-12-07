@@ -3,10 +3,12 @@
 Once a year, `qbo_sole_close.py` closes a sole proprietor's **Owner's Draw** account in
 QuickBooks Online. This is the most basic adjusting entry a sole proprietor needs at year end.
 
-The rule that decides the entry sits in its own small file, `closing_rule.py`, because
-Nagini, the tool that proves the Python code always does what a written specification of
-the rule says, can only read short, plainly typed code. The script imports the rule from
-that file, so every entry it posts comes from the formally verified code.
+The script does not decide the entry itself. It reads the Balance Sheet from QuickBooks and
+hands the amounts to a small program, `qbo_rule`, which holds the closing rule and returns
+the entry. The rule is written in Lean, a programming language that also checks mathematical
+proofs, and the program runs the same Lean code the proofs are about. The script then posts
+what the program returned. [Why bother with proofs?](#why-bother-with-proofs) says what the
+proofs cover and what they do not.
 
 Users who want the macOS app should read [The automated journal entry](#the-automated-journal-entry), [Error reporting](#error-reporting) and [Getting the Mac app without Terminal](#getting-the-mac-app-without-terminal). People using Terminal also read the Commands section and Parts A–C. The sections on proofs, files and tests are for developers.
 
@@ -111,21 +113,27 @@ flowchart TD
 
 ## Why bother with proofs?
 
-"Formal verification" in this context means using a mathematical proof to show that a program, or a rule inside of
-it, does what a precise written specification says for every possible input, instead of
-testing some inputs and hoping no unforeseen edge cases will spoil the party. Lean 4 is a programming language for proofs: 
-each claim about the rule is a theorem, and Lean accepts the file only if every step of every proof is true.
+A proof here is a mathematical argument, checked by a computer, that the closing rule does
+what a precise written specification says for every possible set of year-end balances. Tests
+try some balances; a proof covers all of them. Lean 4 is the language the proofs are written
+in: each claim about the rule is a theorem, and Lean accepts the file only if every step of
+every proof is correct.
 
-In accounting terms, Lean establishes rules for Nagini to audit. Lean writes the policy:
-a specification that specifies, for any set of year-end balances, which entry is the right one,
-and a proof that exactly one entry can satisfy. Nagini audits the Python rule the script
-actually runs and proves that, for any balances, its answer meets that same specification.
+**What is proved.** For any year-end balances, the program's answer (no entry, the error, a
+reclassification, or a closing entry) is the one the written specification calls right, and
+no other answer is. The journal lines the program returns are exactly the entries of a
+Pacioli `Transaction` (a library of double-entry bookkeeping, described below), so they
+balance and leave total equity unchanged. The program reads each Balance Sheet amount with a
+proved reader: it accepts exactly plain amounts like `-12.34` and refuses everything else,
+and the dollars-and-cents text the setup page shows for an amount reads back as the same
+number of cents. The setup page's check of your two account choices is proved against its
+written specification as well.
 
 The Lean library the model is built on, [Pacioli](https://github.com/agpalindrome/pacioli), guarantees two things for any entry built with
 it: 
 
 1. Every entry balances: debits equal credits.
-2. A n entry that touches no asset account leaves total claims on the business (liabilities plus equity) unchanged.
+2. An entry that touches no asset account leaves total claims on the business (liabilities plus equity) unchanged.
 
 Add this repository's judgment that all three accounts in this adjustment are equity, and that means total equity is
 unchanged. Those guarantees do not show that the amounts are right. An entry can balance and still take the wrong 
@@ -183,16 +191,19 @@ Human judgment is required for several definitions in the Lean file:
   choices only when the two accounts are different equity accounts, neither is Retained
   Earnings, and any positive Owner's Draw balance has been confirmed.
 
-There are several important parts that the proofs do not cover: the QuickBooks connection
-(sign-in, reading reports, posting entries); the conversion from the Balance Sheet's amount
-text to whole cents (`to_cents`), which reads text that Nagini cannot read;
-and the last step of each journal line, where the proved account and side numbers become
-QuickBooks account names and "Debit" or "Credit". Unit tests cover those. Nagini proves the
-journal lines themselves: each line's account, side and amount in cents is the Lean entry for
-the rule's answer, and debits equal credits. Nagini also proves that the Python closing
-rule meets `Spec`, and that the setup page's account rule meets `AcceptSpec`, for every
-input. The one step no tool checks is the hand copy of those two Lean specifications into
-Nagini's `Assert`s.
+**What is not proved.**
+
+- **The QuickBooks side.** Python code signs in to Intuit, reads the Balance Sheet, finds
+  the Retained Earnings, Owner's Draw, Paid-In Capital and Net Income rows, matches each
+  journal line's account to the QuickBooks account you chose, and posts the entry. No proof covers that code; unit tests do. Python does no
+  arithmetic on amounts and compares none: it passes the amount text to the program and
+  uses the program's answers as they come.
+- **The program's wrapper.** The part of `qbo_rule` that reads its command line and prints
+  the answer as one line of JSON text is ordinary Lean code with no proof. The unit tests run
+  the real program through it. The Lean compiler, which turns the proved code into the
+  program, is trusted.
+- **That the rule is the right accounting.** The proofs take the judgments listed above as
+  given. They show the program follows them, not that they are correct.
 
 ## Commands
 
@@ -210,7 +221,7 @@ qbo_sole_close is free, open-source software under the MIT License. Each company
 
 To install it:
 
-1. Download `QBO-Sole-Close-mac.zip` from the [latest release](https://github.com/daguilarc/qbo_sole_close/releases/latest). Open the zip and drag **QBO Sole Close** into your Applications folder. It runs on Apple-silicon and Intel Macs.
+1. Download `QBO-Sole-Close-mac.zip` from the [latest release](https://github.com/daguilarc/qbo_sole_close/releases/latest). Open the zip and drag **QBO Sole Close** into your Applications folder. The rule program inside the app was tested on macOS 27.0.1 on an Apple-silicon Mac. Its math library (GMP) is built for macOS 15, and nothing older than macOS 27 was tested. The app opens on Intel Macs only when it is built with the Intel version of the program that GitHub's Intel Mac runner builds (`build_app.sh`); no run on an Intel Mac is recorded yet.
 2. Open it for the first time. The app is not signed by Apple, so macOS blocks it. Double-click it once. Then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to QBO Sole Close. After that it opens normally. Apple charges for signing, so the app stays unsigned; the release notes list the zip's SHA-256 fingerprint (an optional check), and the source code is public on GitHub.
 
 Before the app can connect, create your own Intuit app:
@@ -236,8 +247,9 @@ The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. That
 
 ## Where you run it (from source)
 
-This is a script you run from the **Terminal** app on a Mac. Nothing needs installing: macOS
-already has Python 3, and the script uses only Python's built-in libraries.
+This is a script you run from the **Terminal** app on a Mac. macOS already has Python 3, and
+the script uses only Python's built-in libraries. It also needs the `qbo_rule` program, which
+you build once (step 4).
 
 1. Get the folder. At the top of the [project page](https://github.com/daguilarc/qbo_sole_close),
    click the green **Code** button and choose **Download ZIP**. Unzip the file, rename the
@@ -255,6 +267,21 @@ already has Python 3, and the script uses only Python's built-in libraries.
    python3 --version
    ```
    It should print `Python 3.x.x`.
+4. Build the rule program. Install Lean with elan (its official installer), then build only
+   the program:
+   ```
+   curl https://elan.lean-lang.org/elan-init.sh -sSf | sh
+   cd formal
+   lake build qbo_rule
+   cd ..
+   ```
+   elan reads `formal/lean-toolchain` and fetches Lean 4.32.0. If `lake` is not found, run
+   `export PATH="$HOME/.elan/bin:$PATH"` and repeat the build. `lake build qbo_rule` compiles
+   6 Lean files and does not build Mathlib, but it first downloads the source of every
+   package named in `formal/lake-manifest.json`: about 711 MB, which took 43 seconds on the
+   machine it was measured on, and it needs git and a network connection. The program lands
+   in `formal/.lake/build/bin/qbo_rule`. The script looks for it there, or at the path in the
+   `QBO_RULE` environment variable, and stops with a message if it finds neither.
 
 Every command below is typed in that Terminal window, from this folder. If you close
 Terminal, repeat step 2 above first.
@@ -265,7 +292,7 @@ Terminal, repeat step 2 above first.
 <https://developer.intuit.com>, and your own app there. Use your own `client_id` and
 `client_secret`, never someone else's. `config.json` and `tokens.json` hold your keys and
 your connection; keep them private (`.gitignore` keeps them out of git). The proofs need no
-account or API key: Lean and Nagini run offline.
+account or API key.
 
 ### Step 1. Register the callback address with Intuit (once)
 
@@ -383,7 +410,7 @@ from Retained Earnings 5,000.00 (all net income), Owner's Draw −7,000.00 and P
 | reconnect | **Reconnect to QuickBooks** on the setup page signed in again; `dry-run` worked |
 
 The positive-draw reclassification and the "nothing to close" cases did not run in the
-sandbox; Nagini proves them along with the rest of the rule.
+sandbox; the proofs (R7′, R9 to R12) and the unit tests cover them.
 
 ## Part B: run it automatically (Terminal route)
 
@@ -520,59 +547,52 @@ scheduling anything.
 | `qbo_sole_close.log` | error messages with date and time, for troubleshooting (created on the first error; private) |
 | `app.py` | starts the Mac app (opens the setup page); PyInstaller bundles it with Python |
 | `LICENSE` | the MIT License |
-| `environment.yml` | conda environment for the verification tools (Python, Java, Nagini); not needed to run the close |
-| `closing_rule.py` | the closing rule, its journal lines and the setup page's account rule, with the Nagini assertions that restate `Spec`, the Lean entries and `AcceptSpec` |
+| `build_app.sh` | builds the Mac app with the `qbo_rule` program inside it |
 | `config.example.json` | template for your `config.json` |
 | `config.json` | your app keys and chosen accounts (you create it; private) |
 | `tokens.json` | the saved QuickBooks connection (created when you connect on the setup page; private) |
-| `formal/QboSoleClose.lean` | formal model of the closing rule and the setup page's account rule, built on Pacioli (see below) |
-| `formal/lakefile.toml` | Lean build file; pins the Pacioli dependency |
+| `formal/QboRule.lean` | the code the program runs: the closing rule, the journal lines, the setup page's account rule, the amount reader (Lean core only) |
+| `formal/Main.lean` | the `qbo_rule` program: reads a command line, prints one line of JSON |
+| `formal/QboSoleClose.lean` | the proofs about the code in `QboRule.lean`, built on Pacioli (see below) |
+| `formal/lakefile.toml` | Lean build file; pins the Pacioli dependency and names the `qbo_rule` program |
 | `test_qbo_sole_close.py` | tests |
-| `.github/workflows/ci.yml` | checks the proofs and runs the tests on GitHub |
+| `.github/workflows/ci.yml` | checks the proofs and runs the tests on GitHub, and builds the program on an Intel Mac runner |
 
 ## For developers: tests and the formal model
 
-`formal/QboSoleClose.lean` is a Lean 4 model of the closing rule, built on
-[Pacioli](https://github.com/agpalindrome/pacioli), a verified core of double-entry
-accounting mechanics in Lean 4. The closing entry is a Pacioli `Transaction`, which can't be
-constructed unless debits equal credits. The theorems, R1 to R14 for the closing rule and
-S1 to S3 for the setup page, are listed in order in plain English under
+Three Lean files in `formal/` hold the rule:
+
+- `QboRule.lean` is the code that runs: `plan` (the closing rule), `lines` (the journal
+  lines), `accept` (the setup page's account rule), `parseAmount` (the amount reader) and
+  `showCents` (the amount text the page shows). It imports nothing but Lean core.
+- `Main.lean` is the `qbo_rule` program. It has three commands, `amount`, `plan` and
+  `accept`, and prints one line of JSON for each. Its header lists the arguments. A wrong
+  command line prints a message and exits with 2.
+- `QboSoleClose.lean` imports `QboRule.lean` and
+  [Pacioli](https://github.com/agpalindrome/pacioli), a verified core of double-entry
+  accounting mechanics in Lean 4, and proves the theorems. The closing entry is a Pacioli
+  `Transaction`, which can't be constructed unless debits equal credits.
+
+The program and the proofs import the same `QboRule.lean`, so there is no second copy of the
+rule to drift apart. The theorems, R1 to R14 for the closing rule and S1 to S3 for the setup
+page, are listed in order in plain English under
 [Why bother with proofs?](#why-bother-with-proofs). In the file, R13 (`plan_meets_spec`)
 and R14 (`spec_unique`) are proved first, and R3 to R9 are derived from them; S1
 (`accept_ok_iff`) is the last clause of `AcceptSpec`, the specification that S2
-(`accept_meets_spec`) and S3 (`acceptSpec_unique`) are about.
-
-**The Python rules, checked by Nagini.** Nagini is a verifier for Python. `closing_rule.py`
-holds both rules the script runs, each with a function that restates its Lean
-specification as one Nagini `Assert` per clause:
-
-- `plan_cents`, the closing rule over whole cents, and `closing_rule_spec`, which restates
-  `Spec` one Assert per Lean condition, plus four Asserts for the Python tuple that
-  stores an outcome (Lean's `Outcome` type needs none). With R13 and R14, Nagini's proof shows `plan_cents` gives the same outcome as
-  `plan` on every input.
-- `entry_count` and `entry_line`, the journal lines for that outcome as whole numbers
-  (account, debit or credit, cents), and `entry_lines_spec`, which restates the Lean
-  entries `closingEntries` and `reclassEntries` and checks that debits equal credits.
-  `qbo_sole_close.py` posts only these lines, turning the account and side numbers into
-  QuickBooks names; unit tests cover that last step.
-- `accept_code`, the setup page's account rule, and `account_rule_spec`, which restates
-  `AcceptSpec`. With S2 and S3, Nagini's proof shows `accept_code` gives the same verdict
-  as `accept` on every input. QuickBooks account Ids are text in Python and numbers in
-  Lean; the rule only compares them for equality, so that difference doesn't matter.
-
-The one step no tool checks is the hand transcription of each specification into the
-`Assert`s.
+(`accept_meets_spec`) and S3 (`acceptSpec_unique`) are about. L1 to L5 (`lines_reclassify`
+to `lines_equity_unchanged`) prove the program's journal lines are Pacioli's entries. A0a
+to A4 (`isDigit_iff` to `showCents_parses`) prove the amount reader and the amount text. The
+program leaves out a closing line for zero Paid-In Capital, so L3 says its closing lines are
+Pacioli's with that line removed.
 
 **Where the proofs are checked:** on GitHub, by the workflow in `.github/workflows/ci.yml`,
-on every push. That workflow builds the Lean model, installs Java and Nagini 1.3.1, and runs
-the tests with `REQUIRE_NAGINI=1`, which turns a missing Nagini into a failure instead of
-a skipped test. Pacioli depends on Mathlib, which is several gigabytes, so the Lean build
-runs on GitHub's machines instead of yours. Locally, `python3 -m unittest -v` runs the
-Python tests and skips the Nagini check when Nagini is missing.
-
-To build the model locally anyway, install Lean with elan (its official installer; it reads
-`formal/lean-toolchain` and fetches Lean 4.32.0), then build. The build downloads Mathlib's
-prebuilt files into `formal/.lake`:
+on every push. The first job installs Lean 4.32.0 (from `formal/lean-toolchain`), fetches
+Pacioli and Mathlib's prebuilt files, builds the proofs, and fails if any theorem depends on
+`sorry` or an axiom outside Lean's standard three. It then builds `qbo_rule` and runs
+`python -m unittest -v` against that program. A second job builds `qbo_rule` and runs the
+same tests on GitHub's Intel Mac runner (`macos-15-intel`) and saves the Intel program as a
+download for `build_app.sh`. Pacioli depends on Mathlib, a large library, so building the
+proofs yourself downloads Mathlib's prebuilt files into `formal/.lake`:
 
 ```
 curl https://elan.lean-lang.org/elan-init.sh -sSf | sh
@@ -581,20 +601,9 @@ lake exe cache get
 lake build
 ```
 
-To run the Nagini check yourself, create the verification environment from
-`environment.yml` once, with conda. It holds Python, Java and Nagini at the versions that
-verified this repository. Lean is not in it; install Lean with elan as above. Running the
-close itself needs no environment: `qbo_sole_close.py` uses only the Python standard library.
-
-```
-conda env create -f environment.yml
-conda activate qbo-verify
-nagini closing_rule.py
-```
-
-A passing run prints `Verification successful`. Without Nagini, or when Nagini can't start
-(for example, no Java), the test `test_closing_rule_verifies_with_nagini` skips. The test
-finds `nagini` on your PATH or in a `.venv-nagini` folder inside the repository.
+To run the tests locally, build the program as in step 4 of
+[Where you run it](#where-you-run-it-from-source), then run `python3 -m unittest -v` from
+the repository folder. The tests find the program the same way the script does.
 
 The QuickBooks connection itself isn't covered by these tests; the sandbox steps above are
 its test.
