@@ -129,6 +129,14 @@ and the dollars-and-cents text the setup page shows for an amount reads back as 
 number of cents. The setup page's check of your two account choices is proved against its
 written specification as well.
 
+**The proofs check the code; they don't ship with it.** Of the Lean code, the app carries only the compiled
+rule (`formal/QboRule.lean`). The proofs live in `formal/QboSoleClose.lean`, which proves
+its facts about those same definitions, so there is no second copy of the rule that could
+drift from the proved one. Like an audit, the proofs are done once and cover every possible
+set of balances; running them again on your Mac would only re-confirm what already holds.
+The checks run on GitHub on every change: if a change to the rule breaks a proof, the build
+fails and that version never becomes the app.
+
 The Lean library the model is built on, [Pacioli](https://github.com/agpalindrome/pacioli), guarantees two things for any entry built with
 it: 
 
