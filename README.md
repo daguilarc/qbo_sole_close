@@ -129,28 +129,45 @@ Add this repository's judgment that all three accounts in this adjustment are eq
 unchanged. Those guarantees do not show that the amounts are right. An entry can balance and still take the wrong 
 amount from the wrong account.
 
-Pacioli does not touch this rule. It supplies the form of a journal entry and the two
+Pacioli does not touch the rule itself. It supplies the form of a journal entry and the two
 guarantees above, which theorems R1, R2, R11 and R12 apply to this tool's two kinds of
 entry. The other theorems are this repository's own and are about the amounts the rule
-picks. Lean proves them by arithmetic on the three balances, without using Pacioli:
+picks; Lean proves them by arithmetic on the three year-end balances. In order:
 
-- The close credits Owner's Draw with the full draw, so the account ends at zero (R3).
-- The close takes from Retained Earnings first and never takes it below zero (R4, R6).
-- The close takes from Paid-In Capital only after Retained Earnings runs out, and never
-  takes it below zero (R5, R6).
-- The close posts nothing exactly when the draw is not a contribution and either retained
-  earnings is zero or below or there are no draws (R7′). It raises the error exactly when
-  retained earnings is above zero, the draw exceeds it, and the rest exceeds Paid-In
-  Capital (R8). A negative capital balance alone does not raise the error.
-- The close moves a positive draw balance to Paid-In Capital for exactly that amount, which
-  zeroes the draw (R9, R10).
-- Each reclassification entry balances (R12) and leaves total equity unchanged (R11).
-- `plan`'s outcome meets `Spec`, the specification that states, for each kind of outcome,
-  when it is the right one: R7′, R8 and R9 for no entry, the error and a reclassification,
-  and R3–R6 for a closing entry (R13). Any outcome that meets `Spec` is the one `plan` gives (R14).
-- The setup page saves your two accounts only when they are different equity accounts,
-  neither is Retained Earnings, and any credit balance in Owner's Draw was confirmed (S1).
-  For every other choice it gives the matching reason (S2, S3).
+1. **R1.** Every closing entry balances: debits equal credits.
+2. **R2.** The closing entry moves amounts only between equity accounts, so total equity
+   doesn't change.
+3. **R3.** The close credits Owner's Draw with the full draw, so Owner's Draw ends at zero.
+4. **R4.** The close takes a positive amount from Retained Earnings and never takes it
+   below zero.
+5. **R5.** When the close takes from Paid-In Capital, it never takes it below zero.
+6. **R6.** The close takes from Paid-In Capital only after it has used all of Retained
+   Earnings. If any Retained Earnings is left over, Paid-In Capital is untouched.
+7. **R7′.** The close posts nothing exactly when Owner's Draw has no credit balance and
+   either retained earnings is zero or below, or there are no draws.
+8. **R8.** The close stops with the insufficient-capital error exactly when retained
+   earnings is above zero, the draw is bigger than it, and the rest of the draw is bigger
+   than Paid-In Capital. A negative Paid-In Capital balance alone doesn't raise the error.
+9. **R9.** The close reclassifies Owner's Draw to Paid-In Capital exactly when Owner's Draw
+   has a credit balance, and for exactly that amount.
+10. **R10.** The reclassification brings Owner's Draw to zero.
+11. **R11.** The reclassification moves an amount only between equity accounts, so total
+    equity doesn't change.
+12. **R12.** Every reclassification entry balances: debits equal credits.
+13. **R13.** For any year-end balances, the close's answer (no entry, the error, a
+    reclassification, or a closing entry) meets the written specification of when each
+    answer is the right one. That specification is R7′, R8, R9, and R3 to R6 for a closing
+    entry.
+14. **R14.** No other answer meets that specification. With R13, the specification and the
+    rule agree on every possible set of balances.
+15. **S1.** The setup page saves your two accounts exactly when they are different equity
+    accounts, neither is Retained Earnings, and any credit balance in Owner's Draw has been
+    confirmed with the tick box.
+16. **S2.** For every other choice, the setup page gives the matching reason: an account
+    not chosen, the same account twice, Retained Earnings chosen, an account that isn't
+    equity, or a credit balance in Owner's Draw that wasn't confirmed.
+17. **S3.** No other reason fits a given choice. With S2, the setup page's message always
+    matches the specification.
 
 Human judgment is required for several definitions in the Lean file:
 
@@ -516,37 +533,12 @@ scheduling anything.
 `formal/QboSoleClose.lean` is a Lean 4 model of the closing rule, built on
 [Pacioli](https://github.com/agpalindrome/pacioli), a verified core of double-entry
 accounting mechanics in Lean 4. The closing entry is a Pacioli `Transaction`, which can't be
-constructed unless debits equal credits. Machine-checked proofs show that:
-
-1. R1: every closing entry balances (debits equal credits). This is Pacioli's built-in invariant.
-2. R2: the closing entry moves amounts only between equity accounts, so total equity is
-   unchanged (from Pacioli's accounting-equation theorem).
-3. R3: the credit to Owner's Draw equals the draw, so the account closes to zero.
-4. R4: Retained Earnings is reduced by a positive amount and never goes below zero.
-5. R5: when Paid-In Capital is drawn down, it never goes below zero.
-6. R6: Paid-In Capital is touched only after Retained Earnings is used up.
-7. R7′: nothing is posted exactly when the draw is not a contribution and either retained
-   earnings is zero or below, or there are no draws.
-8. R8: the error fires exactly when retained earnings is above zero, the draw exceeds it,
-   and the shortfall exceeds Paid-In Capital.
-9. R9: a reclassification is planned exactly when the draw is a contribution, for the amount
-   of the draw balance.
-10. R10: the reclassification zeroes Owner's Draw.
-11. R11: the reclassification moves an amount only between equity accounts, so total equity is
-    unchanged (as R2).
-12. R12: every reclassification entry balances (as R1).
-13. S1: the setup page saves a selection exactly when the two accounts are separate equity
-    accounts, neither is Retained Earnings, and any positive Owner's Draw balance has been
-    confirmed.
-14. R13: `plan`'s outcome meets `Spec`, which states for each kind of outcome when it is
-    the right one (R7′, R8, R9, and R3–R6 for a closing entry). `Spec` names the
-    contribution judgment. R3–R9 are derived from R13 and R14 instead of proved one by one.
-15. R14: any outcome that meets `Spec` is the outcome `plan` gives, so `Spec` describes the
-    rule exactly.
-16. S2: the setup page's verdict meets `AcceptSpec`, which says when each verdict applies
-    (accounts missing, the same account twice, Retained Earnings chosen, an account that
-    isn't equity, a positive draw not confirmed, or saved). Its last clause is S1.
-17. S3: any verdict that meets `AcceptSpec` is the one `accept` gives.
+constructed unless debits equal credits. The theorems, R1 to R14 for the closing rule and
+S1 to S3 for the setup page, are listed in order in plain English under
+[Why bother with proofs?](#why-bother-with-proofs). In the file, R13 (`plan_meets_spec`)
+and R14 (`spec_unique`) are proved first, and R3 to R9 are derived from them; S1
+(`accept_ok_iff`) is the last clause of `AcceptSpec`, the specification that S2
+(`accept_meets_spec`) and S3 (`acceptSpec_unique`) are about.
 
 **The Python rules, checked by Nagini.** Nagini is a verifier for Python. `closing_rule.py`
 holds both rules the script runs, each with a function that restates its Lean
