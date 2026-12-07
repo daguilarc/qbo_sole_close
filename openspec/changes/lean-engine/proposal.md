@@ -81,3 +81,19 @@ B. Oldest macOS. The program can be stamped for macOS 13, but its math library i
 C. Terminal users. They download the prebuilt program from the release, or build it with Lean
    (elan plus the Lean build; whether Lake still downloads Mathlib to build only the program
    is unmeasured).
+
+## Revision (2026-12-06), task 1 gaps settled as conventions
+
+Raised by the task 1 executor; settled by Claude as conventions under LE-1 and LE-3.
+- **Program interface.** Commands `amount TEXT`, `plan …`, `accept …`, one line of JSON each,
+  as the executor wrote them in `formal/Main.lean`. Wrong usage exits 2.
+- **Net income.** `plan RE DRAW CAP [NET_INCOME …]` takes the raw text of every Net Income
+  row; Lean parses them and adds them to retained earnings. Python does no arithmetic (LE-3).
+- **Which bad amount is named.** When several amounts are bad, the program names the first in
+  this order: the Net Income rows, then retained earnings, draw, capital (the script's order
+  today).
+- **Account ids.** QuickBooks account Ids are passed as text; the program accepts only plain
+  ASCII digits without leading zeros (how QuickBooks writes them) and refuses anything else.
+  Task 2's comparison runs on the Ids in the test fixtures.
+- **A closing entry with no Paid-In Capital amount** has no zero Paid-In Capital line, so its
+  lines equal the Pacioli entries with that line filtered out (theorem L3).
