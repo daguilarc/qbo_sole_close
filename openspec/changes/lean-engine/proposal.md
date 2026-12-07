@@ -115,3 +115,16 @@ conventions that keep LE-3 ("Python does no accounting or arithmetic") whole:
 - **Tests.** Tests that called `to_cents` call the program through the script's own wrapper.
   `test_runs_without_nagini` and the Nagini test go with what they test; a test that a missing
   program gives the clear message replaces them. The round-trip test may take its ~7 s.
+
+## Revision (2026-12-07), task 3 settled
+
+- **App build.** `build_app.sh` (added by the task 3 executor) builds the app and bundles the
+  program; given the Intel program from CI it builds a universal app. Accepted as the
+  mechanism task 3 needed.
+- **Terminal route (LE-7, measured: evidence/task3).** Building only the program compiles
+  6 files and no Mathlib, but Lake clones every package's source (about 711 MB, 43 s; needs git
+  and network). The docs offer two routes: download the prebuilt program from the release, or
+  build it with `lake build qbo_rule`, stating that size and time.
+- **Fixes held for after the review round:** the app's missing-program message tells app
+  users to build with Lean; a non-digit account id from a hand-edited setup form now raises
+  instead of giving "not an equity account".

@@ -830,6 +830,22 @@ class RuleProgramTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"QBO_RULE": str(fake)}):
             self.assertEqual(q.amount("anything").cents, 7)
 
+    def test_app_runs_the_program_bundled_inside_it(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        bundle = temp_dir(self)
+        env = {k: v for k, v in os.environ.items() if k != "QBO_RULE"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(q.sys, "frozen", True, create=True), \
+                mock.patch.object(q.sys, "_MEIPASS", str(bundle), create=True):
+            with self.assertRaises(SystemExit) as ctx:   # the app without its program says so
+                q.amount("1.00")
+            self.assertIn("qbo_rule was not found in this app", ctx.exception.code)
+            fake = bundle / "qbo_rule"
+            fake.write_text('#!/bin/sh\necho \'{"cents":9,"text":"0.09","draw_needs_confirmation":false}\'\n')
+            fake.chmod(0o755)
+            self.assertEqual(q.amount("anything").cents, 9)
+
 
 if __name__ == "__main__":
     unittest.main()

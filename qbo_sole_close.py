@@ -134,13 +134,18 @@ RULE_MISSING = ("The rule program qbo_rule was not found{where}. Build it with:\
 
 
 def rule_program():
-    """The qbo_rule program: $QBO_RULE, else formal/.lake/build/bin/qbo_rule. (The copy
-    bundled in the Mac app comes between the two once the app bundles it.)"""
+    """The qbo_rule program: $QBO_RULE, else the copy bundled in the Mac app, else
+    formal/.lake/build/bin/qbo_rule."""
     given = os.environ.get("QBO_RULE")
     if given:
         if not Path(given).is_file():
             sys.exit(RULE_MISSING.format(where=f" at QBO_RULE={given}"))
         return given
+    if getattr(sys, "frozen", False):   # PyInstaller unpacks the bundled files into sys._MEIPASS
+        bundled = Path(sys._MEIPASS) / "qbo_rule"
+        if not bundled.is_file():
+            sys.exit(RULE_MISSING.format(where=" in this app"))
+        return str(bundled)
     built = HERE / "formal" / ".lake" / "build" / "bin" / "qbo_rule"
     if not built.is_file():
         sys.exit(RULE_MISSING.format(where=""))
