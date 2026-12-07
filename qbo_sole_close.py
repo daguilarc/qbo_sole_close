@@ -64,7 +64,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def data_dir():
-    """Where config, tokens and the log live: next to the script, or, for the Mac app
+    """Where the config and the log live: next to the script, or, for the Mac app
     (PyInstaller sets sys.frozen), in the user's Application Support folder."""
     if getattr(sys, "frozen", False):
         return Path.home() / "Library" / "Application Support" / "qbo_sole_close"
@@ -251,12 +251,12 @@ def plan_closing_entry(retained_earnings, owners_draw, paid_in_capital, net_inco
 
 def load_config():
     if not CONFIG_PATH.exists():
-        sys.exit("config.json not found. Copy config.example.json to config.json and fill it in.")
+        sys.exit("config.json not found. Copy config.example.json to config.json.")
     try:
         cfg = json.loads(CONFIG_PATH.read_text())
     except json.JSONDecodeError as e:
         sys.exit(f"config.json has a typo on line {e.lineno}: {e.msg}.\n"
-                 'Each value must be wrapped in straight double quotes, like  "client_id": "ABC123",\n'
+                 'Each value must be wrapped in straight double quotes, like  "environment": "sandbox",\n'
                  "Open it with:  open -e config.json")
     if cfg.get("environment") not in API_BASE:
         sys.exit('config.json: "environment" must be "sandbox" or "production".')
@@ -474,7 +474,7 @@ def migrate_secrets():
 
 def setup_config():
     """The setup page's config and a problem to show (or ""): the saved config.json,
-    or a starting one without keys."""
+    or a starting one (sandbox, the default redirect address)."""
     cfg = {"environment": "sandbox", "redirect_uri": DEFAULT_REDIRECT}
     if not CONFIG_PATH.exists():
         return cfg, ""
@@ -698,7 +698,7 @@ pre{{background:#f4f4f4;padding:1em;overflow-x:auto}}.err{{color:#b00020}}.ok{{c
 button{{font-size:16px;margin:1em .5em 0 0}}</style></head><body>
 <h1>Owner's Draw close: setup</h1>{body}
 <p style="margin-top:3em;color:#666">Need help? <a href="https://github.com/daguilarc/qbo_sole_close/issues">Open an issue on GitHub</a>.
-Errors are saved in qbo_sole_close.log in the script's folder.</p></body></html>"""
+Errors are saved in qbo_sole_close.log in the script's folder, or in ~/Library/Application Support/qbo_sole_close/ for the Mac app.</p></body></html>"""
 
 
 def esc(text):

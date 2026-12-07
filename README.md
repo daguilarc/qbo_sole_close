@@ -221,7 +221,7 @@ python3 qbo_sole_close.py dump-report  print the raw Balance Sheet data
 
 ## Getting the Mac app without Terminal
 
-qbo_sole_close is free, open-source software under the MIT License. Each company uses its own Intuit app and its own keys. The author holds no production keys. Your keys, connection and log stay on your Mac.
+qbo_sole_close is free, open-source software under the MIT License. Each company uses its own Intuit app and its own keys. The author holds no production keys. Your keys and connection stay in your Mac's Keychain, and your log stays on your Mac.
 
 To install it:
 
@@ -235,19 +235,35 @@ Before the app can connect, create your own Intuit app:
 3. On developer.intuit.com, go to **My Hub** → **App dashboard** → open your app → **Development settings** → **Redirect URIs**, and add the redirect URI `http://localhost:8080/callback`. It is the address Intuit sends you back to after you sign in, so type it exactly as shown.
 4. On the **Keys & credentials** page, copy the client ID and the client secret. The client ID and client secret are the two codes that let this app use your QuickBooks, so treat the secret like a password.
 
-The app opens the setup page in your browser. If no keys are saved, the first screen asks for them. Then:
+The first time you open the app, it asks for your keys in dialog boxes: click **sandbox**, paste the client ID, then paste the client secret (the box hides what you paste). The app saves them in your Mac's Keychain. The setup page never sees them. If you close a dialog before you finish, the setup page shows an **Enter app keys** button; click it to start again. The app then opens the setup page in your browser. Then:
 
-1. Paste the client ID and the client secret, keep **sandbox** selected, and click **Save keys**.
-2. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
-3. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus, not **Save keys**). The rule that decides the entry is in [The automated journal entry](#the-automated-journal-entry). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
-4. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. A sandbox company has Intuit's test-company name, such as "Sandbox Company US …", so you can tell it isn't your real company. You can skip Part C unless you want to use a real company. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
-5. Click **Done** to quit. The app also quits after 30 minutes without use. Saved keys and accounts stay; only choices you have not saved are lost. Open it again to bring the page back.
+1. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
+2. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus). The rule that decides the entry is in [The automated journal entry](#the-automated-journal-entry). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
+3. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. A sandbox company has Intuit's test-company name, such as "Sandbox Company US …", so you can tell it isn't your real company. You can skip Part C unless you want to use a real company. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
+4. Click **Done** to quit. The app also quits after 30 minutes without use. Saved keys and accounts stay; only choices you have not saved are lost. Open it again to bring the page back.
 
 Intuit ends a connection that goes unused for about 100 days. Open the app now and then, or click **Reconnect to QuickBooks** when it asks. Posted entries are not affected, and Reconnect means signing in again.
 
-Sandbox keys work right away, but they reach only Intuit's test company, never your real books. A real company needs production keys for your own app. Intuit releases those after you complete its free app assessment questionnaire. Production also needs a public HTTPS redirect address, which Part C covers. To change keys later, click **Change app keys** on the setup page.
+Sandbox keys work right away, but they reach only Intuit's test company, never your real books. A real company needs production keys for your own app. Intuit releases those after you complete its free app assessment questionnaire. Production also needs a public HTTPS redirect address, which Part C covers. To change keys later, click **Change app keys** on the setup page. The dialogs ask again, and the saved connection ends, so click **Connect to QuickBooks** again afterward.
 
-The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. That folder holds your keys, your QuickBooks connection and the error log, and only you can open it. The rest of this README covers running the script from source in Terminal, which works the same way.
+The app keeps its files in `~/Library/Application Support/qbo_sole_close/`. That folder holds your chosen accounts, the redirect address and the error log, and only you can open it. Your keys and your QuickBooks connection are in your Mac's Keychain, not in that folder. The rest of this README covers running the script from source in Terminal, which works the same way.
+
+### Seeing and removing your keys in the Keychain
+
+Your keys and connection are Keychain items. To see them:
+
+1. Open **Keychain Access**: press Command-Space, type `Keychain Access`, and press Return.
+2. Type `qbo_sole_close` in the search box at the top right.
+
+Each item's **Name** is `qbo_sole_close.sandbox` or `qbo_sole_close.production`, the Intuit app it belongs to. The two never share an item. The **Account** column tells them apart:
+
+| Account | What it holds |
+| --- | --- |
+| `client_id` | your Intuit app's client ID |
+| `client_secret` | your Intuit app's client secret |
+| `tokens` | your saved QuickBooks connection |
+
+To remove one, click it, press the Delete key, and confirm. Remove the `tokens` item to disconnect from QuickBooks: the setup page then shows **Connect to QuickBooks** again. Remove `client_id` or `client_secret` to forget the keys: the app asks for them the next time you open it, and Terminal commands print the two commands that add them back.
 
 ## Where you run it (from source)
 
@@ -294,9 +310,9 @@ Terminal, repeat step 2 above first.
 
 **Before you start:** create your own free Intuit developer account at
 <https://developer.intuit.com>, and your own app there. Use your own `client_id` and
-`client_secret`, never someone else's. `config.json` and `tokens.json` hold your keys and
-your connection; keep them private (`.gitignore` keeps them out of git). The proofs need no
-account or API key.
+`client_secret`, never someone else's. Your Mac's Keychain holds your keys and your
+connection; `config.json` holds only your choices, and `.gitignore` keeps it out of git. The
+proofs need no account or API key.
 
 ### Step 1. Register the callback address with Intuit (once)
 
@@ -308,22 +324,35 @@ on your own Mac. Intuit only allows addresses you've registered.
    *Keys & credentials* or *Settings*, depending on the portal version.
 3. Add exactly `http://localhost:8080/callback` and save.
 
-### Step 2. Put your app keys in `config.json` (once)
+### Step 2. Save your app keys (once)
 
 1. In Terminal, run:
    ```
    cp config.example.json config.json
    chmod 600 config.json
-   open -e config.json
    ```
-   This makes your own copy, sets the file so only your Mac user account can read it,
-   and opens it in TextEdit.
-2. Paste your **Development** `client_id` and `client_secret` (from the app's
-   *Keys & credentials* page) between the quotation marks. Leave `environment` as
-   `"sandbox"`.
-3. Save and close TextEdit.
+   This makes your own copy of the settings file and sets it so only your Mac user account
+   can read it. It names the sandbox and the redirect address from Step 1, so for the sandbox
+   you don't edit it.
+2. Add your **Development** client ID and client secret (from the app's *Keys & credentials*
+   page) to your Keychain. Run the first command, and when Terminal asks for the value, paste
+   the client ID and press Return. Nothing shows on screen as you paste. Then run the second
+   command and paste the client secret:
+   ```
+   security add-generic-password -U -s qbo_sole_close.sandbox -a client_id -w
+   security add-generic-password -U -s qbo_sole_close.sandbox -a client_secret -w
+   ```
+   Run the same command again to replace a key. After you replace keys, remove the old
+   connection so you connect again in Step 3:
+   ```
+   security delete-generic-password -s qbo_sole_close.sandbox -a tokens
+   ```
+   That command prints an error if no connection is saved yet; ignore it.
 
-`config.json` holds your app secret. Don't email it or put it online.
+Your keys are now Keychain items, not file contents. See [Seeing and removing your keys in the Keychain](#seeing-and-removing-your-keys-in-the-keychain) for how to look at them or delete them.
+If an older `config.json` still holds `client_id` and `client_secret`, or a `tokens.json` file
+holds a connection, the next command you run moves them into the Keychain and removes them
+from the file, and says so.
 
 ### Step 3. Connect and choose your accounts (once)
 
@@ -354,7 +383,7 @@ Terminal prints the setup page's address, and the page opens in your browser.
 If QuickBooks reports an error, for example because the connection expired, the page shows
 it with a **Reconnect to QuickBooks** button.
 
-The connection is saved in `tokens.json`. It's private, like a password. If it's lost or
+The connection is saved in your Keychain, in the `tokens` item. It's private, like a password. If it's lost or
 expires, run `setup` again and click **Reconnect to QuickBooks**.
 
 To change the accounts later, run `python3 qbo_sole_close.py setup` again.
@@ -530,10 +559,23 @@ requests look local. After connecting, the saved connection works without the tu
 
 ### Step 3. Enter the production keys
 
-On the setup page, click **Change app keys**: paste the production client ID and secret,
-choose **production**, and enter the `https://…/callback` address. (From source, the same
-values go in `config.json`; `"local_port"` sets a port other than 8080.) New keys end the
+On the setup page, click **Change app keys**. Dialogs ask for **production**, the `https://…/callback` address, the production client ID and the client secret. The app saves the keys in your Keychain, in items named `qbo_sole_close.production`, apart from your sandbox keys. New keys end the
 old connection, so you connect again.
+
+From source, you can do the same in Terminal. In `config.json`, set `"environment"` to
+`"production"` and `"redirect_uri"` to your `https://…/callback` address (`"local_port"` sets a
+port other than 8080). Then add the keys, pasting each value when Terminal asks:
+
+```
+security add-generic-password -U -s qbo_sole_close.production -a client_id -w
+security add-generic-password -U -s qbo_sole_close.production -a client_secret -w
+```
+
+Replacing keys this way does not end the old connection. Remove it, then connect again:
+
+```
+security delete-generic-password -s qbo_sole_close.production -a tokens
+```
 
 ### Step 4. Connect the real company
 
@@ -545,6 +587,7 @@ scheduling anything.
 | File | What it is |
 | --- | --- |
 | `qbo_sole_close.py` | the app |
+| `qbo_keychain.py` | reads, writes and deletes the Keychain items that hold your keys and connection |
 | `PRIVACY.md`, `EULA.md` | privacy policy and end-user license agreement |
 | `_config.yml`, `_layouts/` | GitHub Pages site settings and page layout |
 | `scheduled.log` | what the scheduled jobs printed (Part B; created on the first run; private) |
@@ -553,8 +596,7 @@ scheduling anything.
 | `LICENSE` | the MIT License |
 | `build_app.sh` | builds the Mac app with the `qbo_rule` program inside it |
 | `config.example.json` | template for your `config.json` |
-| `config.json` | your app keys and chosen accounts (you create it; private) |
-| `tokens.json` | the saved QuickBooks connection (created when you connect on the setup page; private) |
+| `config.json` | the environment, the redirect address and your chosen accounts (you create it; private) |
 | `formal/QboRule.lean` | the code the program runs: the closing rule, the journal lines, the setup page's account rule, the amount reader (Lean core only) |
 | `formal/Main.lean` | the `qbo_rule` program: reads a command line, prints one line of JSON |
 | `formal/QboSoleClose.lean` | the proofs about the code in `QboRule.lean`, built on Pacioli (see below) |
