@@ -135,4 +135,23 @@ def parseAmount (cs : List Char) : Except AmountError Int :=
   | '-' :: rest => (parseMagnitude rest).map fun n => -(n : Int)
   | _ => (parseMagnitude cs).map fun n => (n : Int)
 
+/-! ## Amount display text -/
+
+/-- The digit character for `n % 10`. -/
+def digitChar (n : Nat) : Char :=
+  ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].getD (n % 10) '0'
+
+/-- The decimal digits of `n`, most significant first (never empty). -/
+def natDigits (n : Nat) : List Char :=
+  if n < 10 then [digitChar n] else natDigits (n / 10) ++ [digitChar n]
+termination_by n
+decreasing_by omega
+
+/-- Cents as the text the page and the messages show: `-` if negative, the whole
+dollars, `.`, and two digits (`-5` is `-0.05`). `parseAmount` reads it back to the
+same cents (`showCents_parses`). -/
+def showCents (v : Int) : List Char :=
+  (if v < 0 then ['-'] else []) ++ natDigits (v.natAbs / 100) ++
+    ['.', digitChar (v.natAbs % 100 / 10), digitChar v.natAbs]
+
 end QboSoleClose

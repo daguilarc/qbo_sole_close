@@ -22,14 +22,16 @@ owner withdrew cash):
 Amounts are whole cents (int) from the moment they are read. A Balance Sheet amount
 is accepted only as plain text like -12, -12.3 or -12.34 (blank is zero); anything
 else is refused (AmountFormatError, or SubCentAmountError for more than two decimals),
-never rounded or guessed. The rule itself is plan_cents in
-closing_rule.py, which Nagini proves matches the Lean model in formal/.
+never rounded or guessed. The rule, the amount parser and the amount text shown are the Lean
+program formal/QboRule.lean (built as `qbo_rule`), which this script runs; the proofs are in
+formal/QboSoleClose.lean. Python reads the Balance Sheet, passes the amount text to the
+program and posts what it returns.
 
 The entry is dated the first day of the new fiscal year (QuickBooks moves last
 year's net income into Retained Earnings that day) and numbered CLOSE-<year>;
 a second run for the same year stops instead of posting twice.
 
-Only the Python standard library is used. config.json holds your app keys and
+Only the Python standard library is used, plus the `qbo_rule` program. config.json holds your app keys and
 chosen accounts; tokens.json holds the saved connection. Keep both private.
 """
 import argparse
@@ -43,6 +45,7 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -53,21 +56,6 @@ import webbrowser
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
-
-try:
-    import nagini_contracts.contracts  # noqa: F401  (installed only where Nagini runs)
-except ImportError:
-    # closing_rule.py imports Nagini's contract names, which do nothing at run
-    # time. Register a stand-in so this script needs only the standard library.
-    import types
-    _contracts = types.ModuleType("nagini_contracts.contracts")
-    _contracts.Pure = lambda func: func
-    _contracts.Assert = _contracts.Implies = _contracts.Requires = lambda *args: None
-    _contracts.Acc = _contracts.list_pred = lambda *args: None
-    sys.modules["nagini_contracts"] = types.ModuleType("nagini_contracts")
-    sys.modules["nagini_contracts.contracts"] = _contracts
-from closing_rule import (CREDIT, INSUFFICIENT, NOTHING, OWNERS_DRAW_ACCT, PAID_IN_CAPITAL_ACCT,
-                          RETAINED_EARNINGS_ACCT, accept_code, entry_count, entry_line, plan_cents)
 
 HERE = Path(__file__).resolve().parent
 
@@ -102,9 +90,9 @@ ACCOUNT_ROLES = (("owners_draw", "Owner's Draw"), ("paid_in_capital", "Paid-In C
 
 
 # ---------------------------------------------------------------- closing rule
-# The rule itself is `plan_cents` in closing_rule.py, over whole cents. Nagini proves it
-# meets the Lean specification `Spec` in formal/QboSoleClose.lean, which only the proved
-# rule `plan` meets. This section converts Balance Sheet amounts to whole cents (int) and cents to text.
+# The rule, the amount parser and the amount text are the Lean program `qbo_rule`
+# (formal/QboRule.lean). Python passes it the raw Balance Sheet text and uses its answers
+# unchanged: it does no arithmetic and compares no amounts.
 
 class InsufficientCapitalError(Exception):
     pass
@@ -115,6 +103,16 @@ class EntryLine:
     role: str      # "retained_earnings" | "paid_in_capital" | "owners_draw"
     posting: str   # "Debit" | "Credit"
     amount: int    # whole cents
+    text: str      # the amount as dollars and cents, from the program
+
+
+@dataclass(frozen=True)
+class Amount:
+    """An amount as the program read it: whole cents, the text to show, and whether
+    it would need confirming as an Owner's Draw balance (a credit balance)."""
+    cents: int
+    text: str
+    draw_needs_confirmation: bool
 
 
 class BadAmountError(ValueError):
@@ -129,58 +127,91 @@ class AmountFormatError(BadAmountError):
     pass
 
 
-AMOUNT_TEXT = re.compile(r"(-?)([0-9]+)(?:\.([0-9]{1,2}))?")
-SUBCENT_TEXT = re.compile(r"-?[0-9]+\.[0-9]{3,}")
+RULE_MISSING = ("The rule program qbo_rule was not found{where}. Build it with:\n"
+                "  cd formal && lake build qbo_rule\n"
+                "(Lean must be installed, see https://lean-lang.org/install/), "
+                "or set QBO_RULE to the path of a built qbo_rule.")
 
 
-def to_cents(amount):
-    """Balance Sheet amount text to whole cents (int). Blank is 0. Only -?digits, -?digits.d
-    and -?digits.dd are accepted (ASCII digits only); more decimals are refused as sub-cent
-    precision, anything else as a malformed amount. Nothing is rounded or guessed."""
-    if amount is None or amount == "":
-        return 0
-    if not isinstance(amount, str):
-        raise AmountFormatError(f"Amount {amount!r} is not text like 100.00.")
-    m = AMOUNT_TEXT.fullmatch(amount)
-    if not m:
-        if SUBCENT_TEXT.fullmatch(amount):
-            raise SubCentAmountError(
-                f"Amount {amount} has sub-cent precision; expected at most 2 decimal places.")
-        raise AmountFormatError(
-            f"Amount {amount!r} is not a plain amount like 100.00 or -100.00.")
-    sign, whole, frac = m.groups()
-    cents = int(whole) * 100 + int((frac or "").ljust(2, "0"))
-    return -cents if sign else cents
+def rule_program():
+    """The qbo_rule program: $QBO_RULE, else formal/.lake/build/bin/qbo_rule. (The copy
+    bundled in the Mac app comes between the two once the app bundles it.)"""
+    given = os.environ.get("QBO_RULE")
+    if given:
+        if not Path(given).is_file():
+            sys.exit(RULE_MISSING.format(where=f" at QBO_RULE={given}"))
+        return given
+    built = HERE / "formal" / ".lake" / "build" / "bin" / "qbo_rule"
+    if not built.is_file():
+        sys.exit(RULE_MISSING.format(where=""))
+    return str(built)
 
 
-def dollars(n):
-    """Cents as dollars and cents text (30000 -> 300.00, -5 -> -0.05)."""
-    return f"{'-' if n < 0 else ''}{abs(n) // 100}.{abs(n) % 100:02d}"
+def _refused_amount(text, kind=None):
+    if kind == "sub_cent":
+        return SubCentAmountError(f"Amount {text} has sub-cent precision; expected at most 2 decimal places.")
+    return AmountFormatError(f"Amount {text!r} is not a plain amount like 100.00 or -100.00.")
 
 
-ROLES = {RETAINED_EARNINGS_ACCT: "retained_earnings", PAID_IN_CAPITAL_ACCT: "paid_in_capital",
-         OWNERS_DRAW_ACCT: "owners_draw"}
+def run_rule(*args):
+    """Run qbo_rule and return its one line of JSON. A refused amount raises the matching
+    BadAmountError, naming the text; an unusable account id raises ValueError."""
+    for a in args:   # text no program argument can carry is not a plain amount either
+        try:
+            a.encode("utf-8")
+        except UnicodeEncodeError:
+            raise _refused_amount(a)
+        if "\0" in a:
+            raise _refused_amount(a)
+    p = subprocess.run([rule_program(), *args], capture_output=True, encoding="utf-8", timeout=30)
+    if p.returncode != 0:
+        raise RuntimeError(f"qbo_rule failed ({p.returncode}): {p.stderr.strip()}")
+    out = json.loads(p.stdout)
+    if "error" in out:
+        if out["error"] == "bad_id":
+            raise ValueError(f"{out['field']}: {out['text']!r} is not a QuickBooks account Id.")
+        raise _refused_amount(out["text"], out["error"])
+    return out
 
 
-def plan_closing_entry(retained_earnings, owners_draw, paid_in_capital):
-    """Return the journal-entry lines, or None when there is nothing to post.
-    `retained_earnings`, `owners_draw` and `paid_in_capital` are whole cents (int)."""
-    re_cents, draw_cents, cap_cents = retained_earnings, owners_draw, paid_in_capital
-    kind = plan_cents(re_cents, draw_cents, cap_cents)[0]
-    if kind == NOTHING:
+def amount_of(a):
+    return Amount(a["cents"], a["text"], a["draw_needs_confirmation"])
+
+
+def amount(text):
+    """Balance Sheet amount text as the program reads it (blank or None is zero). Only -?digits,
+    -?digits.d and -?digits.dd are accepted (ASCII digits only); more decimals are refused as
+    sub-cent precision, anything else as a malformed amount. Nothing is rounded or guessed."""
+    if text is None:
+        text = ""
+    if not isinstance(text, str):
+        raise AmountFormatError(f"Amount {text!r} is not text like 100.00.")
+    return amount_of(run_rule("amount", text))
+
+
+def rule_plan(retained_earnings, owners_draw, paid_in_capital, net_income_rows=()):
+    """The program's answer for the raw amount texts of the three accounts and every Net
+    Income row (it adds the Net Income rows to retained earnings)."""
+    return run_rule("plan", retained_earnings, owners_draw, paid_in_capital, *net_income_rows)
+
+
+def closing_lines(plan):
+    """The journal-entry lines of a program answer, or None when there is nothing to post."""
+    if plan["outcome"] == "nothing":
         return None
-    if kind == INSUFFICIENT:
-        draw = -draw_cents   # amount withdrawn, positive
+    if plan["outcome"] == "insufficient":
         raise InsufficientCapitalError(
-            f"The Owner's Draw account ({dollars(draw)}) exceeds available capital "
-            f"(retained earnings {dollars(re_cents)} + paid-in capital {dollars(cap_cents)}). "
+            f"The Owner's Draw account ({plan['drawn']['text']}) exceeds available capital "
+            f"(retained earnings {plan['retained']['text']} + paid-in capital {plan['cap']['text']}). "
             "Please check account settings and previous year-end closings.")
-    return [EntryLine(ROLES[account], "Credit" if side == CREDIT else "Debit", amount)
-            for account, side, amount in (entry_line(re_cents, draw_cents, cap_cents, i)
-                                          for i in range(entry_count(re_cents, draw_cents, cap_cents)))]
+    return [EntryLine(l["account"], l["side"], l["cents"], l["text"]) for l in plan["lines"]]
 
 
-# ---------------------------------------------------------------- QuickBooks connection
+def plan_closing_entry(retained_earnings, owners_draw, paid_in_capital, net_income_rows=()):
+    """Return the journal-entry lines, or None when there is nothing to post. The arguments
+    are the raw Balance Sheet amount texts (and the text of each Net Income row)."""
+    return closing_lines(rule_plan(retained_earnings, owners_draw, paid_in_capital, net_income_rows))
+
 
 def load_config():
     if not CONFIG_PATH.exists():
@@ -369,12 +400,17 @@ def report_rows(rows):
             yield from report_rows(row["Rows"])
 
 
-def balance(rows, account):
-    """Balance Sheet amount for an account; accounts with no balance are omitted from the report."""
-    for name, acct_id, amount in rows:
+def balance_text(rows, account):
+    """Balance Sheet amount text for an account; accounts with no balance are omitted from the report."""
+    for name, acct_id, text in rows:
         if acct_id == account["Id"] or (acct_id is None and name == account["Name"]):
-            return to_cents(amount)
-    return 0
+            return text
+    return ""
+
+
+def balance(rows, account):
+    """The program's reading of an account's Balance Sheet amount."""
+    return amount(balance_text(rows, account))
 
 
 @dataclass
@@ -410,19 +446,14 @@ def chosen_account(books, cfg, role, label):
     return match[0]
 
 
-ACCEPT_VERDICTS = ("missing", "same", "retained_earnings", "not_equity",
-                   "unconfirmed_positive_draw", "ok")
-
-
 def accept(draw_id, capital_id, equity_ids, re_id, draw_balance, confirmed):
-    """Verdict on a setup-page selection: `accept_code` in closing_rule.py, which Nagini
-    proves meets `AcceptSpec` in formal/QboSoleClose.lean. Judgments (ruled by the
-    owner, 2026-11-15): the two accounts are separate equity accounts other than
-    Retained Earnings; a positive Owner's Draw balance, unusual for a draw account, is
-    confirmed so a wrong pick is caught. Only the sign of `draw_balance` (whole cents)
-    matters, as in the proof."""
-    return ACCEPT_VERDICTS[accept_code(draw_id, capital_id, list(equity_ids), re_id,
-                                       draw_balance, bool(confirmed))]
+    """Verdict on a setup-page selection, from the program (`accept` in formal/QboRule.lean,
+    which Lean proves meets `AcceptSpec`). Judgments (ruled by the owner, 2026-11-15): the two
+    accounts are separate equity accounts other than Retained Earnings; a positive Owner's
+    Draw balance, unusual for a draw account, is confirmed so a wrong pick is caught.
+    `draw_balance` is the Balance Sheet amount text ("" for none)."""
+    return run_rule("accept", draw_id or "-", capital_id or "-", ",".join(equity_ids), re_id,
+                    draw_balance, "true" if confirmed else "false")["verdict"]
 
 
 PROBLEM_MESSAGES = {
@@ -663,7 +694,7 @@ class SetupHandler(BaseHTTPRequestHandler):
         if not draw or not capital:
             return head + "<p>Choose and save your two accounts above before posting.</p>"
         verdict = accept(draw["Id"], capital["Id"], [a["Id"] for a in books.equity], books.re_acct["Id"],
-                         balance(books.rows, draw), True)
+                         balance_text(books.rows, draw), True)
         if verdict != "ok":
             return head + f"<p class=err>{esc(PROBLEM_MESSAGES[verdict])}</p>"
         s = close_summary(qbo, books, draw, capital)
@@ -672,7 +703,7 @@ class SetupHandler(BaseHTTPRequestHandler):
         if s.status != "planned":
             return page
         box = ""
-        if balance(books.rows, draw) > 0:
+        if balance(books.rows, draw).draw_needs_confirmation:
             box = (f'<p><label><input type=checkbox name=confirm_positive_draw value="{esc(draw["Id"])}"> '
                    f"{esc(account_label(draw))} has a credit balance; tick to confirm it is your Owner's Draw "
                    "account.</label></p>")
@@ -694,7 +725,7 @@ class SetupHandler(BaseHTTPRequestHandler):
                 else:
                     confirmed = form.get("confirm_positive_draw") == draw["Id"]
                     verdict = accept(draw["Id"], capital["Id"], [a["Id"] for a in books.equity],
-                                     books.re_acct["Id"], balance(books.rows, draw), confirmed)
+                                     books.re_acct["Id"], balance_text(books.rows, draw), confirmed)
                     s = close_summary(qbo, books, draw, capital) if verdict == "ok" else None
                     if s is None:
                         msg = f"<p class=err>{esc(PROBLEM_MESSAGES[verdict])}</p>"
@@ -736,7 +767,7 @@ class SetupHandler(BaseHTTPRequestHandler):
             draw = by_id.get(current["owners_draw"])
             verdict = accept(current["owners_draw"] or None, current["paid_in_capital"] or None,
                              [a["Id"] for a in books.equity], books.re_acct["Id"],
-                             balance(books.rows, draw) if draw else 0, confirmed)
+                             balance_text(books.rows, draw) if draw else "", confirmed)
             if verdict != "ok":
                 msg = f"<p class=err>{esc(PROBLEM_MESSAGES[verdict])}</p>"
             else:
@@ -754,14 +785,14 @@ class SetupHandler(BaseHTTPRequestHandler):
         for role, label in ACCOUNT_ROLES:
             opts = '<option value="">Choose…</option>' + "".join(
                 f'<option value="{esc(a["Id"])}"{" selected" if a["Id"] == current[role] else ""}>'
-                f"{esc(account_label(a))} ({dollars(balance(books.rows, a))})</option>" for a in choices)
+                f"{esc(account_label(a))} ({balance(books.rows, a).text})</option>" for a in choices)
             menus += f'<label for="{role}">{label}</label><select id="{role}" name="{role}">{opts}</select>'
         draw = by_id.get(current["owners_draw"])
         box = ""
-        if draw and balance(books.rows, draw) > 0:
+        if draw and balance(books.rows, draw).draw_needs_confirmation:
             box = (f'<p><label><input type=checkbox name=confirm_positive_draw value="{esc(draw["Id"])}"'
                    f'{" checked" if confirmed else ""}> '
-                   f"{esc(account_label(draw))} has a credit balance of {dollars(balance(books.rows, draw))}. The close "
+                   f"{esc(account_label(draw))} has a credit balance of {balance(books.rows, draw).text}. The close "
                    "will reclassify it to Paid-In Capital. Tick to confirm this is your Owner's Draw account."
                    "</label></p>")
         token = f'<input type=hidden name=form_token value="{esc(self.server.form_token)}">'
@@ -799,12 +830,12 @@ class CloseSummary:
     fy_end: dt.date
     entry_date: dt.date
     doc_number: str
-    net_income: int         # whole cents
-    balances: list          # (label, amount) for Retained Earnings, Owner's Draw, Paid-In Capital
+    net_income: str         # amount text
+    balances: list          # (label, amount text) for Retained Earnings, Owner's Draw, Paid-In Capital
     status: str             # "nothing", "insufficient", "already_posted" or "planned"
     message: str = ""       # error text when insufficient
     existing_id: str = ""   # Id of the CLOSE-<year> entry when already posted
-    lines: list = None      # [(posting, account name, amount)] when planned or already posted
+    lines: list = None      # [(posting, account name, amount text, role)] when planned or already posted
     accounts: dict = None   # role -> account, for posting
 
 
@@ -814,22 +845,23 @@ def close_summary(qbo, books, draw_acct, capital_acct):
     doc_number = f"CLOSE-{books.fy_end.year}"
     # On the fiscal-year-end Balance Sheet the year's profit is still on its own
     # "Net Income" line; QuickBooks adds it to Retained Earnings the next day.
-    net_income = sum(to_cents(a) for n, i, a in books.rows if i is None and n == "Net Income")
-    retained = balance(books.rows, re_acct) + net_income
-    draw = balance(books.rows, draw_acct)
-    capital = balance(books.rows, capital_acct)
+    net_income_rows = [a for n, i, a in books.rows if i is None and n == "Net Income"]
+    plan = rule_plan(balance_text(books.rows, re_acct), balance_text(books.rows, draw_acct),
+                     balance_text(books.rows, capital_acct), net_income_rows)
     s = CloseSummary(books.company.get("CompanyName"), books.fy_end, books.entry_date, doc_number,
-                     net_income, [(f"Retained Earnings (incl. {dollars(net_income)} net income)", retained),
-                                  (draw_acct["Name"], draw), (capital_acct["Name"], capital)], "nothing")
+                     plan["net_income"]["text"],
+                     [(f"Retained Earnings (incl. {plan['net_income']['text']} net income)", plan["retained"]["text"]),
+                      (draw_acct["Name"], plan["draw"]["text"]), (capital_acct["Name"], plan["cap"]["text"])],
+                     "nothing")
     try:
-        lines = plan_closing_entry(retained, draw, capital)
+        lines = closing_lines(plan)
     except InsufficientCapitalError as e:
         s.status, s.message = "insufficient", str(e)
         return s
     if lines is None:
         return s
     s.accounts = {"retained_earnings": re_acct, "paid_in_capital": capital_acct, "owners_draw": draw_acct}
-    s.lines = [(l.posting, s.accounts[l.role]["Name"], l.amount, l.role) for l in lines]
+    s.lines = [(l.posting, s.accounts[l.role]["Name"], l.text, l.role) for l in lines]
     existing = qbo.query(f"select * from JournalEntry where DocNumber = '{doc_number}'").get("JournalEntry", [])
     if existing:
         s.status, s.existing_id = "already_posted", existing[0]["Id"]
@@ -841,12 +873,12 @@ def close_summary(qbo, books, draw_acct, capital_acct):
 def summary_text(s):
     """The lines Terminal prints for a summary (also shown on the setup page)."""
     out = [f"Company: {s.company}  |  closing fiscal year ending {s.fy_end}"]
-    out += [f"  {label}: {dollars(amount)}" for label, amount in s.balances]
+    out += [f"  {label}: {text}" for label, text in s.balances]
     if s.status == "nothing":
         out.append("Nothing to close (retained earnings is zero or negative, or there are no owner's draws).")
     if s.lines:
         out.append(f"Planned journal entry {s.doc_number} dated {s.entry_date}:")
-        out += [f"  {posting:6}  {name:<35} {dollars(amount):>14}" for posting, name, amount, _ in s.lines]
+        out += [f"  {posting:6}  {name:<35} {text:>14}" for posting, name, text, _ in s.lines]
     if s.status == "already_posted":
         out.append(f"Journal entry {s.doc_number} already exists (Id {s.existing_id}); not posting again.")
     return out
@@ -875,20 +907,19 @@ def post_entry(qbo, s):
         "DocNumber": s.doc_number,
         "PrivateNote": f"Automated Owner's Draw close for fiscal year ending {s.fy_end}.",
         "Line": [{
-            "Amount": amount / 100,
+            "Amount": float(text),
             "DetailType": "JournalEntryLineDetail",
             "Description": f"Close Owner's Draw for fiscal year ending {s.fy_end}",
             "JournalEntryLineDetail": {"PostingType": posting,
                                        "AccountRef": {"value": s.accounts[role]["Id"]}},
-        } for posting, _, amount, role in s.lines],
+        } for posting, _, text, role in s.lines],
     })["JournalEntry"]
 
 
 def entry_digest(s):
     """A short fingerprint of exactly what a summary would post, so a confirmation
     tick only counts for the entry the user saw."""
-    seen = [s.doc_number, str(s.entry_date), [(p, n, str(a), r) for p, n, a, r in s.lines],
-            [(label, str(amount)) for label, amount in s.balances]]
+    seen = [s.doc_number, str(s.entry_date), [(p, n, t, r) for p, n, t, r in s.lines], list(s.balances)]
     return hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:16]
 
 

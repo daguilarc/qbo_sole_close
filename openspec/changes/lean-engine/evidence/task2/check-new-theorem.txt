@@ -1,0 +1,3 @@
+showCents_parses : ∀ (v : ℤ), parseAmount (showCents v) = Except.ok v
+'QboSoleClose.showCents_parses' depends on axioms: [propext, Classical.choice, Quot.sound]
+'QboSoleClose.natDigits_spec' depends on axioms: [propext, Classical.choice, Quot.sound]

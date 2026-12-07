@@ -666,4 +666,67 @@ theorem parseAmount_format_iff (cs : List Char) :
       · exact absurd ((parseAmount_subCent_iff cs).1 h) h2
       · rfl
 
+/-! ## Amount display text parses back -/
+
+theorem digitChar_toNat (n : Nat) : (digitChar n).toNat = 48 + n % 10 := by
+  have h : ∀ k, k < 10 →
+      (['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].getD k '0').toNat = 48 + k := by decide
+  exact h (n % 10) (by omega)
+
+theorem digitChar_isDigit (n : Nat) : isDigit (digitChar n) = true := by
+  unfold isDigit; rw [digitChar_toNat]; simp; omega
+
+theorem digitsVal_append_one (ds : List Char) (c : Char) :
+    digitsVal (ds ++ [c]) = digitsVal ds * 10 + (c.toNat - 48) := by
+  simp [digitsVal, List.foldl_append]
+
+theorem natDigits_spec (n : Nat) : digitsVal (natDigits n) = n ∧ Digits (natDigits n) := by
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+    unfold natDigits
+    by_cases h : n < 10
+    · simp only [h, if_true]
+      refine ⟨?_, by simp, ?_⟩
+      · simp [digitsVal, digitChar_toNat]; omega
+      · intro c hc; simp at hc; subst hc; exact digitChar_isDigit n
+    · simp only [h, if_false]
+      obtain ⟨i1, i2, i3⟩ := ih (n / 10) (by omega)
+      refine ⟨?_, by simp, ?_⟩
+      · rw [digitsVal_append_one, i1, digitChar_toNat]; omega
+      · intro c hc
+        simp at hc
+        rcases hc with hc | rfl
+        · exact i3 c hc
+        · exact digitChar_isDigit n
+
+/-- A4: the text the page shows for an amount (`showCents`) parses back, with
+`parseAmount`, to exactly the same cents. So what Python displays is the number the
+rule used. -/
+theorem showCents_parses (v : Int) : parseAmount (showCents v) = .ok v := by
+  rw [parseAmount_ok_iff]
+  refine Or.inr ⟨decide (v < 0), natDigits (v.natAbs / 100),
+    some [digitChar (v.natAbs % 100 / 10), digitChar v.natAbs], (natDigits_spec _).2, ?_, ?_, ?_⟩
+  · intro d hd
+    cases hd
+    refine ⟨⟨by simp, ?_⟩, by simp⟩
+    intro c hc
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl <;> exact digitChar_isDigit _
+  · simp [showCents, amountText, fracText]
+  · have hn := (natDigits_spec (v.natAbs / 100)).1
+    have h1 := digitChar_toNat (v.natAbs % 100 / 10)
+    have h2 := digitChar_toNat v.natAbs
+    have hd : digitsVal [digitChar (v.natAbs % 100 / 10), digitChar v.natAbs] = v.natAbs % 100 := by
+      simp only [digitsVal, List.foldl_cons, List.foldl_nil]
+      omega
+    have hm : magnitude (natDigits (v.natAbs / 100))
+        (some [digitChar (v.natAbs % 100 / 10), digitChar v.natAbs]) = v.natAbs := by
+      have hl : [digitChar (v.natAbs % 100 / 10), digitChar v.natAbs].length = 2 := rfl
+      rw [magnitude, hn, hl, if_neg (by decide), hd]
+      omega
+    simp only [amountCents, hm]
+    by_cases hv : v < 0
+    · simp [hv]; omega
+    · simp [hv]; omega
+
 end QboSoleClose

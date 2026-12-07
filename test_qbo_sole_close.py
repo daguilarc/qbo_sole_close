@@ -8,14 +8,13 @@ Run with:  python3 -m unittest -v
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 from qbo_sole_close import (AmountFormatError, InsufficientCapitalError, SubCentAmountError, accept,
-                            balance, dollars, plan_closing_entry, report_rows, to_cents)
+                            amount, balance, plan_closing_entry, report_rows)
 
 HERE = Path(__file__).resolve().parent
 
@@ -33,44 +32,37 @@ def temp_dir(test):
     return Path(tmp.name)
 
 class PlanClosingEntryTests(unittest.TestCase):
-    # Nagini proves the rule and its journal lines (plan_cents, entry_line in
-    # closing_rule.py) for every input in cents. These tests cover the edge Nagini does
-    # not see: naming the proved accounts and sides for QuickBooks, the error's message
-    # text, and showing cents as dollars. Amounts here are whole cents (int).
+    # Lean proves the rule, its journal lines and the amount parser (formal/QboSoleClose.lean),
+    # and the script runs that program. These tests cover the handoff: the amount texts go in,
+    # the accounts, sides and amounts come out for QuickBooks, and the error's message text.
+    # Amounts are the Balance Sheet's text.
 
     def test_draw_within_retained_earnings_omits_capital_line(self):
-        lines = plan_closing_entry(5000000, -3000000, 1000000)
+        lines = plan_closing_entry("50000.00", "-30000.00", "10000.00")
         self.assertEqual(as_tuples(lines), [
             ("retained_earnings", "Debit", 3000000),
             ("owners_draw", "Credit", 3000000),
         ])
-        self.assertTrue(all(dollars(l.amount) == "30000.00" for l in lines))
+        self.assertTrue(all(l.text == "30000.00" for l in lines))
 
     def test_positive_draw_is_reclassified(self):
-        lines = plan_closing_entry(500000, 70000, 1000000)
+        lines = plan_closing_entry("5000.00", "700.00", "10000.00")
         self.assertEqual(as_tuples(lines), [
             ("owners_draw", "Debit", 70000),
             ("paid_in_capital", "Credit", 70000),
         ])
 
     def test_no_draw_plans_nothing(self):
-        self.assertIsNone(plan_closing_entry(500000, 0, 1000000))
+        self.assertIsNone(plan_closing_entry("5000.00", "0", "10000.00"))
 
-    def test_runs_without_nagini(self):
-        # The user's Mac has no Nagini: the script must fall back to its stand-in.
-        code = ("import sys; sys.modules['nagini_contracts'] = None\n"
-                "import qbo_sole_close as q\n"
-                "assert not hasattr(sys.modules['nagini_contracts.contracts'], '__file__')\n"
-                "print([(l.role, l.posting, q.dollars(l.amount)) for l in "
-                "q.plan_closing_entry(q.to_cents('20000.00'), q.to_cents('-30000.00'), q.to_cents('10000.00'))])")
-        out = subprocess.run([sys.executable, "-c", code], cwd=HERE, capture_output=True,
-                             text=True, check=True).stdout
-        self.assertEqual(out.strip(), "[('retained_earnings', 'Debit', '20000.00'), "
-                         "('paid_in_capital', 'Debit', '10000.00'), "
-                         "('owners_draw', 'Credit', '30000.00')]")
+    def test_net_income_rows_are_added_to_retained_earnings(self):
+        lines = plan_closing_entry("100.00", "-300.00", "500.00", ["100.00", "0.50"])
+        self.assertEqual(as_tuples(lines), [("retained_earnings", "Debit", 20050),
+                                            ("paid_in_capital", "Debit", 9950),
+                                            ("owners_draw", "Credit", 30000)])
 
     def test_draw_larger_than_retained_earnings_takes_rest_from_capital(self):
-        lines = plan_closing_entry(2000000, -3000000, 1000000)
+        lines = plan_closing_entry("20000.00", "-30000.00", "10000.00")
         self.assertEqual(as_tuples(lines), [
             ("retained_earnings", "Debit", 2000000),
             ("paid_in_capital", "Debit", 1000000),
@@ -79,21 +71,21 @@ class PlanClosingEntryTests(unittest.TestCase):
 
     def test_shortfall_beyond_capital_raises_and_plans_nothing(self):
         with self.assertRaises(InsufficientCapitalError) as ctx:
-            plan_closing_entry(2000000, -3000000, 500000)
+            plan_closing_entry("20000.00", "-30000.00", "5000.00")
         self.assertIn("exceeds available capital", str(ctx.exception))
 
     def test_subcent_amounts_are_refused_not_rounded(self):
         for text in ("100.005", "-50.005", "0.005", "100.000", "1.00000"):
             with self.assertRaises(SubCentAmountError) as ctx:
-                to_cents(text)
+                amount(text)
             self.assertIn(text, str(ctx.exception))
             with self.assertRaises(SubCentAmountError):
                 balance([("A", "1", text)], {"Id": "1", "Name": "A"})
 
     def test_entry_always_balances(self):
-        cases = [(5000000, -3000000, 0),
-                 (2000000, -3000000, 1000000),
-                 (1, -2, 1)]
+        cases = [("50000.00", "-30000.00", "0"),
+                 ("20000.00", "-30000.00", "10000.00"),
+                 ("0.01", "-0.02", "0.01")]
         for re_, draw, pic in cases:
             lines = plan_closing_entry(re_, draw, pic)
             debits = sum(l.amount for l in lines if l.posting == "Debit")
@@ -116,34 +108,43 @@ class AmountTextTests(unittest.TestCase):
     def test_accepted_forms_give_exact_cents(self):
         for text, cents in self.ACCEPTED:
             with self.subTest(text=text):
-                self.assertEqual(to_cents(text), cents)
-                self.assertIs(type(to_cents(text)), int)
-                self.assertEqual(balance([("A", "1", text)], {"Id": "1", "Name": "A"}), cents)
+                self.assertEqual(amount(text).cents, cents)
+                self.assertIs(type(amount(text).cents), int)
+                self.assertEqual(balance([("A", "1", text)], {"Id": "1", "Name": "A"}).cents, cents)
 
     def test_other_forms_are_refused_naming_the_amount(self):
         for text in self.REFUSED_FORMAT:
             with self.subTest(text=text):
                 with self.assertRaises(AmountFormatError) as ctx:
-                    to_cents(text)
+                    amount(text)
                 self.assertIn(repr(text), str(ctx.exception))
                 with self.assertRaises(AmountFormatError):
                     balance([("A", "1", text)], {"Id": "1", "Name": "A"})
 
     def test_account_missing_from_report_is_zero(self):
-        self.assertEqual(balance([("B", "2", "5.00")], {"Id": "1", "Name": "A"}), 0)
+        self.assertEqual(balance([("B", "2", "5.00")], {"Id": "1", "Name": "A"}).cents, 0)
 
-    def test_dollars_shows_cents_as_dollars_and_cents(self):
-        self.assertEqual([dollars(n) for n in (0, 1, -5, 3000000, -3000000, 10050, 123456789)],
-                         ["0.00", "0.01", "-0.05", "30000.00", "-30000.00", "100.50", "1234567.89"])
+    def test_text_shows_cents_as_dollars_and_cents(self):
+        for text, shown in (("0", "0.00"), ("0.01", "0.01"), ("-0.05", "-0.05"), ("30000", "30000.00"),
+                            ("-30000", "-30000.00"), ("100.5", "100.50"), ("1234567.89", "1234567.89"),
+                            ("-0", "0.00"), ("", "0.00")):
+            self.assertEqual(amount(text).text, shown)
 
-    def test_dollars_round_trips_every_accepted_amount(self):
+    def test_text_round_trips_every_accepted_amount(self):
+        def written(cents):   # test-side: the text QuickBooks would write for these cents
+            return f"{'-' if cents < 0 else ''}{abs(cents) // 100}.{abs(cents) % 100:02d}"
         for cents in list(range(-1000, 1000)) + [10**12 + 7, -(10**12) - 7]:
-            self.assertEqual(to_cents(dollars(cents)), cents)
+            self.assertEqual(amount(amount(written(cents)).text).cents, cents)
+            self.assertEqual(amount(written(cents)).text, written(cents))
 
-    def test_posted_float_equals_the_decimal_value_posted_before(self):
-        from decimal import Decimal  # test only: the value the script posted before this change
-        for cents in list(range(-5000, 5000)) + [10**9 + 1, 123456789, 99999999999]:
-            self.assertEqual(cents / 100, float(Decimal(cents).scaleb(-2)))
+    def test_text_no_program_argument_can_carry_is_refused(self):
+        for text in ("1\x00", "\ud800"):
+            with self.assertRaises(AmountFormatError):
+                amount(text)
+
+    def test_only_a_credit_balance_needs_confirming(self):
+        self.assertEqual([amount(t).draw_needs_confirmation for t in ("-5.00", "0", "", "0.01", "700")],
+                         [False, False, False, True, True])
 
 
 class ReportRowsTests(unittest.TestCase):
@@ -795,36 +796,39 @@ class SetupPageTests(unittest.TestCase):
 
 
 class AcceptVerdictNamesTests(unittest.TestCase):
-    """Nagini proves accept_code; this checks the names the page maps its codes to."""
+    """Lean proves `accept`; this checks the program's verdict names reach the page."""
 
     def test_each_verdict_name(self):
         eq = ["1", "2", "3"]
-        cases = [((None, "2", eq, "4", 0, False), "missing"),
-                 (("1", "1", eq, "4", 0, False), "same"),
-                 (("4", "2", eq, "4", 0, False), "retained_earnings"),
-                 (("1", "5", eq, "4", 0, False), "not_equity"),
-                 (("1", "2", eq, "4", 1, False), "unconfirmed_positive_draw"),
-                 (("1", "2", eq, "4", 1, True), "ok"),
-                 (("1", "2", eq, "4", -500, False), "ok")]
+        cases = [((None, "2", eq, "4", "0", False), "missing"),
+                 (("1", "1", eq, "4", "0", False), "same"),
+                 (("4", "2", eq, "4", "0", False), "retained_earnings"),
+                 (("1", "5", eq, "4", "0", False), "not_equity"),
+                 (("1", "2", eq, "4", "0.01", False), "unconfirmed_positive_draw"),
+                 (("1", "2", eq, "4", "0.01", True), "ok"),
+                 (("1", "2", eq, "4", "-5.00", False), "ok")]
         for args, want in cases:
             self.assertEqual(accept(*args), want, args)
 
 
-class ClosingRuleVerifiedTests(unittest.TestCase):
-    """Nagini proves closing_rule.py meets the Lean specifications `Spec` and `AcceptSpec`."""
+class RuleProgramTests(unittest.TestCase):
+    def test_missing_program_stops_with_a_message_on_how_to_build_it(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        with mock.patch.dict(os.environ, {"QBO_RULE": "/nonexistent/qbo_rule"}):
+            with self.assertRaises(SystemExit) as ctx:
+                q.amount("1.00")
+        self.assertIn("qbo_rule was not found", ctx.exception.code)
+        self.assertIn("lake build qbo_rule", ctx.exception.code)
 
-    def test_closing_rule_verifies_with_nagini(self):
-        nagini = shutil.which("nagini") or shutil.which("nagini", path=str(HERE / ".venv-nagini" / "bin"))
-        if nagini is None:
-            if os.environ.get("REQUIRE_NAGINI"):
-                self.fail("Nagini not installed, but REQUIRE_NAGINI is set")
-            self.skipTest("Nagini not installed; cannot confirm closing_rule.py is verified")
-        result = subprocess.run([nagini, "closing_rule.py"], cwd=HERE, capture_output=True, text=True)
-        # Nagini exits 0 even when verification fails, so read its verdict. No verdict at
-        # all means Nagini could not run (for example, no Java): skip unless required.
-        if "Verification" not in result.stdout and not os.environ.get("REQUIRE_NAGINI"):
-            self.skipTest("Nagini could not run: " + (result.stderr.strip().splitlines() or ["?"])[-1])
-        self.assertIn("Verification successful", result.stdout, result.stdout + result.stderr)
+    def test_program_named_by_environment_is_the_one_run(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        fake = temp_dir(self) / "qbo_rule"
+        fake.write_text('#!/bin/sh\necho \'{"cents":7,"text":"0.07","draw_needs_confirmation":true}\'\n')
+        fake.chmod(0o755)
+        with mock.patch.dict(os.environ, {"QBO_RULE": str(fake)}):
+            self.assertEqual(q.amount("anything").cents, 7)
 
 
 if __name__ == "__main__":

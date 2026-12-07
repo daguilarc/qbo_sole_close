@@ -48,9 +48,11 @@ for x in texts:
     kind, c = old_cents(x)
     kinds[kind] += 1; count("P1")
     out = jrun("amount", x)
-    want = {"cents": c} if kind == "ok" else {"error": kind, "field": "amount"}
+    want = ({"cents": c, "text": q.dollars(c), "draw_needs_confirmation": c > 0} if kind == "ok"
+            else {"error": kind, "field": "amount", "text": x})
+    count("E1")
     if out != want:
-        bad.append(("P1", x, out, want))
+        bad.append(("P1/E1", x, out, want))
 print("P1 outcome mix of old to_cents:", kinds)
 
 # P2
@@ -81,6 +83,17 @@ for re_c, d, cap_c in sorted(trip):
         mix[kind] = mix.get(kind, 0) + 1
         got_kind = out.get("outcome")
         got_lines = [(l["account"], l["side"], l["cents"]) for l in out.get("lines", [])]
+        ni_c = sum(q.to_cents(n) for n in nis)
+        want_vals = {"net_income": ni_c, "retained": re_c, "draw": d, "cap": cap_c, "drawn": -d}
+        count("E2")
+        for k, c in want_vals.items():
+            if out.get(k) != {"cents": c, "text": q.dollars(c)}:
+                bad.append(("E2", args, k, out.get(k), c))
+        if out.get("draw_needs_confirmation") != (d > 0):
+            bad.append(("E2flag", args, out.get("draw_needs_confirmation")))
+        for l in out.get("lines", []):
+            if l.get("text") != q.dollars(l["cents"]):
+                bad.append(("E2line", args, l))
         ok = (kind == "insufficient" and got_kind == "insufficient" and not got_lines) or \
              (kind == "nothing" and got_kind == "nothing" and not got_lines) or \
              (kind == "lines" and got_lines == lines and
@@ -111,7 +124,9 @@ for v in combos:
     want = old_first_refusal(v["ni"], v["re"], v["draw"], v["cap"])
     out = jrun("plan", v["re"], v["draw"], v["cap"], v["ni"])
     got = (out.get("error"), out.get("field"))
-    if want is None or got != want:
+    texts_by_field = {"net_income": v["ni"], "re": v["re"], "draw": v["draw"], "cap": v["cap"]}
+    count("E3")
+    if want is None or got != want or out.get("text") != texts_by_field[want[1]]:
         bad.append(("P3", v, out, want))
 
 # P4
@@ -130,11 +145,15 @@ for ident in ["1", "2", "3", "4", "5", "99", "0", "123456789012"]:
     if jrun("accept", ident, "7", ident + ",7", "8", "0", "false").get("verdict") != "ok":
         bad.append(("P4ids", ident))
 
+for c in list(range(-3000, 3001)) + [10**12 + 7, -10**12 - 7, 99999999999, 123456789, 10**9 + 1, -5, 1, -1, 0, 100, 99, -99]:
+    count("E4")
+    if jrun("amount", q.dollars(c)).get("text") != q.dollars(c):
+        bad.append(("E4", c))
 print("counts:", counts)
 print("mismatches:", len(bad))
 for b in bad[:15]:
     print("  ", b)
-need = {"P1", "P2", "P3", "P4", "P4ids"}
+need = {"P1", "P2", "P3", "P4", "P4ids", "E1", "E2", "E3", "E4"}
 ok = not bad and need <= set(counts)
 print("PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)
