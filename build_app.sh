@@ -23,7 +23,7 @@ for tool in lipo ditto; do
 done
 [ -x "$PYI" ] || { echo "$PYI not found: create .venv-build (Python with pyinstaller and certifi)" >&2; exit 1; }
 .venv-build/bin/python -c "import certifi" 2>/dev/null || { echo ".venv-build has no certifi module" >&2; exit 1; }
-for f in app.py qbo_sole_close.py; do
+for f in app.py qbo_sole_close.py qbo_keychain.py; do
   [ -f "$f" ] || { echo "$f not found next to build_app.sh" >&2; exit 1; }
 done
 [ -f "$ARM" ] || { echo "Build $ARM first: cd formal && lake build qbo_rule" >&2; exit 1; }

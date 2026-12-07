@@ -31,6 +31,76 @@ def temp_dir(test):
     test.addCleanup(tmp.cleanup)
     return Path(tmp.name)
 
+
+FAKE_SECURITY = r'''#!@PYTHON@
+# Stands in for /usr/bin/security (CI runs on Linux): keeps items in a JSON file and logs every command line.
+import json, os, shlex, sys
+STORE, LOG = "@STORE@", "@LOG@"
+
+
+def run(argv):
+    data = json.load(open(STORE)) if os.path.exists(STORE) else {}
+    cmd, opts = argv[0], argv[1:]
+    opt = lambda flag: opts[opts.index(flag) + 1] if flag in opts else None
+    key = f"{opt('-s')}\t{opt('-a')}"
+    if cmd == "find-generic-password" and "-w" in opts:
+        if key not in data:
+            return 44
+        print(data[key])
+        return 0
+    if cmd == "add-generic-password":
+        if key in data and "-U" not in opts:
+            return 45
+        data[key] = opt("-w")
+    elif cmd == "delete-generic-password":
+        if key not in data:
+            return 44
+        del data[key]
+    else:
+        return 2
+    json.dump(data, open(STORE, "w"))
+    return 0
+
+
+with open(LOG, "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\n")
+if sys.argv[1:] == ["-i"]:
+    code = 0
+    for line in sys.stdin:
+        code = run(shlex.split(line)) or code
+    sys.exit(code)
+sys.exit(run(sys.argv[1:]))
+'''
+
+
+class FakeKeychain:
+    """The Keychain for a test: a fake `security` program behind qbo_keychain, so the real
+    command building runs. `items` are what it holds; `argv` is every command line it was given."""
+    def __init__(self, test):
+        import qbo_keychain
+        from unittest import mock
+        self.dir = temp_dir(test)
+        self.store, self.log, program = self.dir / "store.json", self.dir / "argv.log", self.dir / "security"
+        program.write_text(FAKE_SECURITY.replace("@PYTHON@", sys.executable)
+                           .replace("@STORE@", str(self.store)).replace("@LOG@", str(self.log)))
+        program.chmod(0o755)
+        patcher = mock.patch.object(qbo_keychain, "SECURITY", str(program))
+        patcher.start()
+        test.addCleanup(patcher.stop)
+        self.kc = qbo_keychain
+
+    def items(self):
+        return json.loads(self.store.read_text()) if self.store.exists() else {}
+
+    def put(self, env, account, value):
+        self.store.write_text(json.dumps({**self.items(), f"{self.kc.service_for(env)}\t{account}": value}))
+
+    def get(self, env, account):
+        return self.items().get(f"{self.kc.service_for(env)}\t{account}")
+
+    def argv(self):
+        return [json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
+
 class PlanClosingEntryTests(unittest.TestCase):
     # Lean proves the rule, its journal lines and the amount parser (formal/QboSoleClose.lean),
     # and the script runs that program. These tests cover the handoff: the amount texts go in,
@@ -426,6 +496,7 @@ class DiscoveryTests(unittest.TestCase):
         cache = mock.patch.dict(q._discovered, clear=True)
         cache.start()
         self.addCleanup(cache.stop)
+        FakeKeychain(self).put("sandbox", "client_id", "id")
 
     def test_connect_url_uses_the_discovered_address_and_fetches_once(self):
         import io
@@ -457,8 +528,10 @@ class SetupPageTests(unittest.TestCase):
         self.dir = temp_dir(self)
         self.config, self.tokens = self.dir / "config.json", self.dir / "tokens.json"
         self.config.write_text(json.dumps({"redirect_uri": "http://localhost:0/callback",
-                                           "client_id": "id", "client_secret": "s3cret-value",
                                            "environment": "sandbox"}))
+        self.keychain = FakeKeychain(self)
+        self.keychain.put("sandbox", "client_id", "id")
+        self.keychain.put("sandbox", "client_secret", "s3cret-value")
         self.log = self.dir / "qbo_sole_close.log"
         for name, value in (("CONFIG_PATH", self.config), ("TOKENS_PATH", self.tokens), ("LOG_PATH", self.log)):
             patcher = mock.patch.object(q, name, value)
@@ -470,7 +543,9 @@ class SetupPageTests(unittest.TestCase):
         self.books = fake_books("5000", "-7000", "10000")
         self.read = lambda qbo: self.books
         cfg = json.loads(self.config.read_text())
-        self.server = q.SetupServer(cfg, new_qbo=lambda: FakeQBO(), read=lambda qbo: self.read(qbo))
+        def no_dialog():
+            raise AssertionError("a test opened the key dialog")   # a real one would wait on the screen
+        self.server = q.SetupServer(cfg, new_qbo=lambda: FakeQBO(), read=lambda qbo: self.read(qbo), ask_keys=no_dialog)
         self.host = f"localhost:{self.server.server_address[1]}"
         self.server.expected_host = self.host
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -490,7 +565,7 @@ class SetupPageTests(unittest.TestCase):
         return resp.status, resp.read().decode()
 
     def connected(self):
-        self.tokens.write_text("{}")
+        self.keychain.put("sandbox", "tokens", "{}")
 
     def test_not_connected_shows_connect_only(self):
         status, body = self.http("GET", "/")
@@ -631,64 +706,86 @@ class SetupPageTests(unittest.TestCase):
         conn.request("GET", "/", headers={"Host": self.host})
         self.assertEqual(conn.getresponse().status, 200)
 
-    # ---- your own app keys, entered on the page
+    # ---- your own app keys: never entered on, or sent through, the page
     def keyless(self):
-        self.server.cfg = {"environment": "sandbox", "redirect_uri": f"http://{self.host}/callback"}
-        self.config.unlink()
+        self.keychain.store.unlink()
 
-    def keys_form(self, **fields):
-        form = {"client_id": "abc", "client_secret": "xyz-secret", "environment": "sandbox",
-                "redirect_uri": f"http://{self.host}/callback"}
-        form.update(fields)
-        return self.http("POST", "/keys", form)
-
-    def test_keyless_config_shows_the_keys_form_first(self):
+    def test_keyless_page_names_the_terminal_commands_and_asks_for_no_key(self):
         self.keyless()
-        _, body = self.http("GET", "/")
-        self.assertIn("Client ID", body)
+        status, body = self.http("GET", "/")
+        self.assertEqual(status, 200)
+        for account in ("client_id", "client_secret"):
+            self.assertIn(f"security add-generic-password -U -s qbo_sole_close.sandbox -a {account} -w", body)
+        self.assertIn("Enter app keys", body)
+        self.assertNotIn("<input type=password", body)
+        self.assertEqual(body.count("<input"), 1)   # only the hidden form token of the button
         self.assertNotIn("Connect to QuickBooks", body)
 
-    def test_saving_keys_stores_them_privately_and_offers_connect(self):
-        import stat
+    def test_the_old_key_form_is_gone_and_a_posted_key_is_not_kept_or_echoed(self):
         self.keyless()
-        _, body = self.keys_form()
-        saved = json.loads(self.config.read_text())
-        self.assertEqual((saved["client_id"], saved["client_secret"], saved["environment"], saved["redirect_uri"]),
-                         ("abc", "xyz-secret", "sandbox", f"http://{self.host}/callback"))
-        self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), 0o600)
-        self.assertIn("Connect to QuickBooks", body)
-        self.assertNotIn("xyz-secret", body)
+        for path in ("/keys-form", "/keys"):
+            status, body = self.http("POST", path, {"client_id": "abc", "client_secret": "posted-secret",
+                                                    "environment": "sandbox"})
+            self.assertEqual(status, 404)
+            self.assertNotIn("posted-secret", body)
+        self.assertEqual(self.keychain.items(), {})
+        self.assertEqual(json.loads(self.config.read_text()), {"redirect_uri": "http://localhost:0/callback",
+                                                              "environment": "sandbox"})
 
-    def test_bad_key_entries_are_refused_with_a_reason(self):
-        for fields, message in (({"client_secret": ""}, "Enter both the client ID and the client secret."),
-                                ({"client_id": ""}, "Enter both the client ID and the client secret."),
-                                ({"environment": "staging"}, "Choose sandbox or production."),
-                                ({"redirect_uri": "ftp://x/callback"}, "must start with http:// or https://"),
-                                ({"redirect_uri": f"http://{self.host}/elsewhere"}, "must end in /callback"),
-                                ({"redirect_uri": "http://localhost:1/callback"}, "A localhost redirect address must be")):
-            with self.subTest(**fields):
-                self.keyless() if self.config.exists() else None
-                _, body = self.keys_form(**fields)
-                self.assertIn(message, body)
-                self.assertFalse(self.config.exists())
+    def test_change_keys_button_asks_through_the_server_and_needs_the_form_token(self):
+        asked = []
+        self.server.ask_keys = lambda: asked.append(1) or "Keys saved in your Mac's Keychain (sandbox)."
+        self.assertEqual(self.http("POST", "/change-keys", {}, token=False)[0], 403)
+        self.assertEqual(asked, [])
+        _, body = self.http("POST", "/change-keys", {})
+        self.assertEqual(asked, [1])
+        self.assertIn("Keys saved in your Mac&#x27;s Keychain (sandbox).", body)
 
-    def test_blank_secret_keeps_the_saved_one_and_the_connection(self):
+    def test_a_failing_keychain_is_shown_and_the_page_keeps_answering(self):
+        from unittest import mock
+        with mock.patch.dict(self.q.qbo_keychain.__dict__, {"SECURITY": "/nonexistent/security"}):
+            status, body = self.http("GET", "/")
+            self.assertEqual(status, 200)
+            self.assertIn("The macOS Keychain is not available here", body)
+            self.server.ask_keys = lambda: self.q.enter_keys(self.server.cfg, ask=lambda *a, **k: "x", choose=lambda *a: "sandbox")
+            status, body = self.http("POST", "/change-keys", {})
+            self.assertEqual(status, 200)
+            self.assertIn("The macOS Keychain is not available here", body)
+        self.assertEqual(self.http("GET", "/")[0], 200)
+
+    def test_the_secret_and_tokens_never_appear_in_a_page_a_log_or_a_file(self):
+        from unittest import mock
         self.connected()
-        self.keys_form(client_id="id", client_secret="")
-        self.assertEqual(json.loads(self.config.read_text())["client_secret"], "s3cret-value")
-        self.assertTrue(self.tokens.exists())
+        self.server.ask_keys = lambda: "No keys were changed."   # never open a real dialog in a test
+        self.keychain.put("sandbox", "tokens", json.dumps({"access_token": "ACCESS-tok", "refresh_token": "REFRESH-tok",
+                                                           "realm_id": "9"}))
+        self.server.new_qbo = lambda: FakeQBO()
+        bodies = [self.http("GET", "/")[1], self.http("POST", "/preview", {"owners_draw": "2", "paid_in_capital": "3"})[1],
+                  self.http("POST", "/save", {"owners_draw": "2", "paid_in_capital": "3"})[1],
+                  self.http("POST", "/change-keys", {})[1], self.http("POST", "/keys", {"client_secret": "s3cret-value"})[1]]
+        def failing(qbo):
+            raise SystemExit("Token request failed (400)")
+        self.read = failing
+        bodies.append(self.http("GET", "/")[1])
+        with mock.patch.object(self.q, "token_request", side_effect=SystemExit("Token request failed (400)")):
+            bodies.append(self.http("GET", f"/callback?state={self.server.state}&code=c&realmId=9")[1])
+        files = [f for f in self.dir.rglob("*") if f.is_file()] + [self.keychain.log]   # every file; not the Keychain itself
+        self.assertIn(self.log, files)   # the log was written, so it was checked
+        self.assertIn(self.config, files)
+        seen = "\n".join(bodies) + "".join(f.read_text() for f in files)   # includes the log and every command line given to security
+        for secret in ("s3cret-value", "ACCESS-tok", "REFRESH-tok"):
+            self.assertNotIn(secret, seen)
 
-    def test_new_keys_drop_the_old_connection(self):
-        self.connected()
-        self.keys_form(client_id="another-app")
+    def test_connecting_saves_the_connection_in_the_keychain_not_in_a_file(self):
+        from unittest import mock
+        reply = {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600}
+        with mock.patch.object(self.q, "token_request", return_value=reply):
+            status, _ = self.http("GET", f"/callback?state={self.server.state}&code=c&realmId=777")
+        self.assertEqual(status, 303)
+        saved = json.loads(self.keychain.get("sandbox", "tokens"))
+        self.assertEqual((saved["realm_id"], saved["access_token"], saved["refresh_token"]),
+                         ("777", "new-access", "new-refresh"))
         self.assertFalse(self.tokens.exists())
-
-    def test_the_secret_never_appears_in_a_page(self):
-        self.connected()
-        bodies = [self.http("GET", "/")[1], self.http("POST", "/keys-form", {})[1],
-                  self.keys_form(environment="staging", client_secret="")[1]]
-        for body in bodies:
-            self.assertNotIn("s3cret-value", body)
 
     # ---- posting the close from the page
     def ready_to_post(self, existing=()):
@@ -872,6 +969,443 @@ class SetupPageTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             self.q.setup(cfg)
         self.assertIn(f"Port {self.host.split(':')[1]} is in use", str(ctx.exception))
+
+
+class KeychainTests(unittest.TestCase):
+    """qbo_keychain, through a fake `security` program (and the real one on a Mac)."""
+
+    def setUp(self):
+        import qbo_keychain
+        self.kc, self.fake = qbo_keychain, FakeKeychain(self)
+
+    def test_values_round_trip_exactly(self):
+        for value in ("plain", "with space", 'quote " and \\ backslash;semi \'single\'', "x" * 3000,
+                      '{"access_token":"a.b-c","n":1}'):
+            with self.subTest(value=value[:20]):
+                self.kc.write("svc", "acct", value)
+                self.assertEqual(self.kc.read("svc", "acct"), value)
+
+    def test_missing_item_reads_as_none_and_delete_says_whether_it_was_there(self):
+        self.assertIsNone(self.kc.read("svc", "acct"))
+        self.assertFalse(self.kc.delete("svc", "acct"))
+        self.kc.write("svc", "acct", "v")
+        self.assertTrue(self.kc.delete("svc", "acct"))
+        self.assertIsNone(self.kc.read("svc", "acct"))
+
+    def test_writing_again_replaces_the_value(self):
+        self.kc.write("svc", "acct", "one")
+        self.kc.write("svc", "acct", "two")
+        self.assertEqual(self.kc.read("svc", "acct"), "two")
+
+    def test_items_are_kept_apart_by_service(self):
+        self.kc.write(self.kc.service_for("sandbox"), "client_id", "sb")
+        self.kc.write(self.kc.service_for("production"), "client_id", "prod")
+        self.assertEqual(self.kc.read(self.kc.service_for("sandbox"), "client_id"), "sb")
+        self.assertEqual(self.kc.read(self.kc.service_for("production"), "client_id"), "prod")
+
+    def test_a_secret_is_on_no_command_line(self):
+        # What `ps` can show is each program's command line; the secret must reach security only on its input.
+        secret = "SECRET-never-in-argv-0123"
+        self.kc.write("svc", "acct", secret)
+        self.kc.read("svc", "acct")
+        self.kc.delete("svc", "acct")
+        self.kc.write("svc", "acct", secret)
+        self.assertEqual(self.fake.items()["svc\tacct"], secret)   # it did arrive
+        calls = self.fake.argv()
+        self.assertGreaterEqual(len(calls), 4)
+        for argv in calls:
+            self.assertFalse(any(secret in part for part in argv), argv)
+
+    def test_values_that_would_break_the_command_are_refused(self):
+        for bad in ("", "a\nb", "a\rb", "a\x00b", "a\x07b"):
+            with self.subTest(bad=repr(bad)), self.assertRaises(self.kc.KeychainError):
+                self.kc.write("svc", "acct", bad)
+        self.assertEqual(self.fake.items(), {})
+
+    def test_failures_are_reported_without_the_secret(self):
+        from unittest import mock
+        secret = "SECRET-in-a-failure"
+        down = temp_dir(self) / "security"
+        down.write_text("#!/bin/sh\necho " + secret + " >&2\nexit 7\n")
+        down.chmod(0o755)
+        for program, said in ((str(down), "security exit 7"), ("/nonexistent/security", "not available here")):
+            with self.subTest(said=said), mock.patch.object(self.kc, "SECURITY", program):
+                for call in (lambda: self.kc.read("svc", "a"), lambda: self.kc.write("svc", "a", secret),
+                             lambda: self.kc.delete("svc", "a")):
+                    with self.assertRaises(self.kc.KeychainError) as ctx:
+                        call()
+                    self.assertIn(said, str(ctx.exception))
+                    self.assertNotIn(secret, str(ctx.exception))
+
+
+@unittest.skipUnless(sys.platform == "darwin" and os.path.exists("/usr/bin/security"), "needs the macOS Keychain")
+class RealKeychainTests(unittest.TestCase):
+    """The real /usr/bin/security, on an item named only for this test and deleted afterwards."""
+
+    def test_round_trip_in_the_real_keychain(self):
+        import uuid
+        import qbo_keychain as kc
+        service = f"qbo_sole_close.test-{uuid.uuid4().hex}"
+        self.addCleanup(lambda: kc.delete(service, "acct"))
+        for value in ('quote " and \\ backslash;semi \'single\' space', "x" * 3000, '{"a":"b.c-d"}'):
+            kc.write(service, "acct", value)
+            self.assertEqual(kc.read(service, "acct"), value)
+        self.assertTrue(kc.delete(service, "acct"))
+        self.assertIsNone(kc.read(service, "acct"))
+
+
+class KeychainStorageTests(unittest.TestCase):
+    """The script reads its keys and connection from the Keychain, per environment, and writes nothing to files."""
+
+    def setUp(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        self.q, self.mock = q, mock
+        self.dir = temp_dir(self)
+        self.keychain = FakeKeychain(self)
+        for name, value in (("CONFIG_PATH", self.dir / "config.json"), ("TOKENS_PATH", self.dir / "tokens.json"),
+                            ("LOG_PATH", self.dir / "log")):
+            patcher = mock.patch.object(q, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.write_config("sandbox")
+
+    def write_config(self, env):
+        (self.dir / "config.json").write_text(json.dumps({"environment": env, "redirect_uri": "http://localhost:8080/callback"}))
+
+    def test_missing_keys_stop_with_the_two_terminal_commands(self):
+        with self.assertRaises(SystemExit) as ctx:
+            self.q.QBO()
+        text = str(ctx.exception)
+        self.assertIn("security add-generic-password -U -s qbo_sole_close.sandbox -a client_id -w", text)
+        self.assertIn("security add-generic-password -U -s qbo_sole_close.sandbox -a client_secret -w", text)
+        self.assertEqual(text.count("security add-generic-password"), 2)
+        for line in text.splitlines():   # a value on the command line would defeat the prompt
+            if "add-generic-password" in line:
+                self.assertTrue(line.endswith(" -w"), line)
+
+    def test_keys_without_a_connection_say_not_connected(self):
+        self.keychain.put("sandbox", "client_id", "id")
+        self.keychain.put("sandbox", "client_secret", "sec")
+        with self.assertRaises(SystemExit) as ctx:
+            self.q.QBO()
+        self.assertIn("Not connected yet", str(ctx.exception))
+
+    def test_sandbox_and_production_never_share_keys_or_a_connection(self):
+        for account, value in (("client_id", "id"), ("client_secret", "sec"), ("tokens", '{"realm_id":"1"}')):
+            self.keychain.put("production", account, value)
+        with self.assertRaises(SystemExit) as ctx:   # the config says sandbox
+            self.q.QBO()
+        self.assertIn("-s qbo_sole_close.sandbox", str(ctx.exception))
+        self.write_config("production")
+        self.assertEqual(self.q.QBO().tokens, {"realm_id": "1"})
+
+    def test_the_token_request_uses_the_keychain_keys_and_they_stay_off_command_lines(self):
+        import base64, io
+        self.keychain.put("sandbox", "client_id", "the-id")
+        self.keychain.put("sandbox", "client_secret", "THE-SECRET-9")
+        sent = []
+        def urlopen(req, timeout=None):
+            sent.append(req)
+            return io.BytesIO(b'{"access_token":"a","refresh_token":"r"}')
+        with self.mock.patch.dict(self.q._discovered, {"sandbox": FAKE_DISCOVERY}), \
+             self.mock.patch.object(self.q.urllib.request, "urlopen", side_effect=urlopen):
+            self.q.token_request({"environment": "sandbox"}, {"grant_type": "refresh_token", "refresh_token": "r"})
+        auth = sent[0].get_header("Authorization")
+        self.assertEqual(base64.b64decode(auth.removeprefix("Basic ")).decode(), "the-id:THE-SECRET-9")
+        self.assertFalse(any("THE-SECRET-9" in part for argv in self.keychain.argv() for part in argv))
+
+    def test_refresh_keeps_the_rotated_connection_in_the_keychain_only(self):
+        import time
+        for account, value in (("client_id", "id"), ("client_secret", "sec"),
+                               ("tokens", json.dumps({"realm_id": "5", "access_token": "old", "refresh_token": "old-r",
+                                                      "access_expires_at": 0}))):
+            self.keychain.put("sandbox", account, value)
+        qbo = self.q.QBO()
+        reply = {"access_token": "fresh", "refresh_token": "fresh-r", "expires_in": 3600}
+        with self.mock.patch.object(self.q, "token_request", return_value=reply) as request:
+            qbo.refresh()
+        self.assertEqual(request.call_args[0][1]["refresh_token"], "old-r")
+        saved = json.loads(self.keychain.get("sandbox", "tokens"))
+        self.assertEqual((saved["realm_id"], saved["access_token"], saved["refresh_token"]), ("5", "fresh", "fresh-r"))
+        self.assertGreater(saved["access_expires_at"], time.time())
+        self.assertEqual(qbo.tokens, saved)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["config.json"])
+
+    def test_a_keychain_failure_ends_with_a_plain_message_and_the_log(self):
+        with self.mock.patch.dict(self.q.qbo_keychain.__dict__, {"SECURITY": "/nonexistent/security"}), \
+             self.mock.patch.object(self.q.sys, "argv", ["qbo_sole_close.py", "dry-run"]):
+            with self.assertRaises(SystemExit) as ctx:
+                self.q.main()
+        self.assertIn("The macOS Keychain is not available here", str(ctx.exception))
+        self.assertIn("The macOS Keychain is not available here", (self.dir / "log").read_text())
+
+
+class EnterKeysTests(unittest.TestCase):
+    """Entering keys in a native dialog stores them in the Keychain."""
+
+    def setUp(self):
+        from unittest import mock
+        self.keychain = FakeKeychain(self)
+        import qbo_sole_close as q
+        self.q = q
+        self.cfg = {"environment": "sandbox"}
+        self.config = temp_dir(self) / "config.json"
+        patcher = mock.patch.object(q, "CONFIG_PATH", self.config)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def choose(self, answer):
+        asked = []
+        def choose(prompt, current):
+            asked.append(current)
+            return answer
+        return choose, asked
+
+    # ---- a fresh Mac app must reach production without editing a file
+    def test_production_is_chosen_in_the_dialog_with_its_https_redirect_and_saved_to_config(self):
+        self.config.write_text(json.dumps({"environment": "sandbox", "redirect_uri": self.q.DEFAULT_REDIRECT,
+                                           "owners_draw_account_id": "2"}))
+        ask, asked = self.answers("https://abc.ngrok.app/callback", "prod-id", "prod-secret")
+        choose, chosen = self.choose("production")
+        told = self.q.enter_keys(self.cfg, ask=ask, choose=choose)
+        self.assertEqual(chosen, ["sandbox"])
+        self.assertEqual(json.loads(self.config.read_text()),
+                         {"environment": "production", "redirect_uri": "https://abc.ngrok.app/callback",
+                          "owners_draw_account_id": "2"})
+        self.assertEqual((self.keychain.get("production", "client_id"), self.keychain.get("production", "client_secret")),
+                         ("prod-id", "prod-secret"))
+        self.assertIsNone(self.keychain.get("sandbox", "client_id"))
+        self.assertEqual([hidden for _, _, hidden in asked], [False, False, True])   # redirect, id, secret
+        self.assertNotIn("prod-secret", told)
+
+    def test_sandbox_is_chosen_without_a_redirect_question_and_a_public_redirect_is_reset(self):
+        self.config.write_text(json.dumps({"environment": "production", "redirect_uri": "https://abc.ngrok.app/callback"}))
+        ask, asked = self.answers("sb-id", "sb-secret")
+        choose, _ = self.choose("sandbox")
+        self.q.enter_keys({"environment": "production"}, ask=ask, choose=choose)
+        self.assertEqual(json.loads(self.config.read_text()),
+                         {"environment": "sandbox", "redirect_uri": self.q.DEFAULT_REDIRECT})
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(self.keychain.get("sandbox", "client_id"), "sb-id")
+
+    def test_a_bad_production_redirect_or_a_cancel_changes_nothing(self):
+        self.config.write_text(json.dumps({"environment": "sandbox", "redirect_uri": self.q.DEFAULT_REDIRECT}))
+        before = self.config.read_bytes()
+        for given, choice in ((("http://localhost:8080/callback", "i", "s"), "production"),   # production needs https
+                              (("https://x.example", "i", "s"), "production"),                # no path
+                              ((None,), "production"), ((), None)):
+            with self.subTest(given=given, choice=choice):
+                ask, _ = self.answers(*given)
+                choose, _ = self.choose(choice)
+                self.q.enter_keys(self.cfg, ask=ask, choose=choose)
+                self.assertEqual(self.config.read_bytes(), before)
+                self.assertEqual(self.keychain.items(), {})
+
+    def answers(self, *given):
+        queue = list(given)
+        asked = []
+        def ask(prompt, default="", hidden=False):
+            asked.append((prompt, default, hidden))
+            return queue.pop(0)
+        return ask, asked
+
+    def test_keys_are_asked_one_hidden_and_stored_in_this_environments_items(self):
+        ask, asked = self.answers("  my-id ", " my-secret ")
+        told = self.q.enter_keys(self.cfg, ask=ask, choose=self.choose(self.cfg['environment'])[0])
+        self.assertEqual((self.keychain.get("sandbox", "client_id"), self.keychain.get("sandbox", "client_secret")),
+                         ("my-id", "my-secret"))
+        self.assertIsNone(self.keychain.get("production", "client_id"))
+        self.assertEqual([hidden for _, _, hidden in asked], [False, True])
+        self.assertIn("Keychain", told)
+        self.assertNotIn("my-secret", told)
+        self.assertFalse(any("my-secret" in part for argv in self.keychain.argv() for part in argv))
+
+    def test_blank_secret_keeps_the_saved_one_and_the_dialog_offers_the_saved_id(self):
+        self.keychain.put("sandbox", "client_id", "id"); self.keychain.put("sandbox", "client_secret", "kept")
+        self.keychain.put("sandbox", "tokens", "{}")
+        ask, asked = self.answers("id", "")
+        self.q.enter_keys(self.cfg, ask=ask, choose=self.choose(self.cfg['environment'])[0])
+        self.assertEqual(asked[0][1], "id")
+        self.assertEqual(self.keychain.get("sandbox", "client_secret"), "kept")
+        self.assertEqual(self.keychain.get("sandbox", "tokens"), "{}")   # same app: the connection stays
+
+    def test_other_keys_end_the_old_connection(self):
+        self.keychain.put("sandbox", "client_id", "id"); self.keychain.put("sandbox", "client_secret", "s")
+        self.keychain.put("sandbox", "tokens", "{}"); self.keychain.put("production", "tokens", "{}")
+        ask, _ = self.answers("another-app", "s")
+        self.q.enter_keys(self.cfg, ask=ask, choose=self.choose(self.cfg['environment'])[0])
+        self.assertIsNone(self.keychain.get("sandbox", "tokens"))
+        self.assertEqual(self.keychain.get("production", "tokens"), "{}")
+
+    def test_cancel_or_a_blank_entry_changes_nothing(self):
+        for given in ((None,), ("id", None), ("", "s"), ("id", "")):
+            with self.subTest(given=given):
+                ask, _ = self.answers(*given)
+                self.q.enter_keys(self.cfg, ask=ask, choose=self.choose(self.cfg['environment'])[0])
+                self.assertEqual(self.keychain.items(), {})
+
+    def test_the_environment_dialog_returns_the_button_and_cancel_is_none(self):
+        import subprocess
+        from unittest import mock
+        done = lambda code, out="", err="": subprocess.CompletedProcess([], code, out, err)
+        with mock.patch.object(self.q.subprocess, "run", return_value=done(0, "production\n")) as run:
+            self.assertEqual(self.q.choose_environment("Which?", "sandbox"), "production")
+        self.assertIn('buttons {"Cancel", "production", "sandbox"}', run.call_args[0][0][2])
+        with mock.patch.object(self.q.subprocess, "run", return_value=done(1, "", "User canceled. (-128)")):
+            self.assertIsNone(self.q.choose_environment("Which?", "sandbox"))
+
+    def test_the_server_takes_up_the_environment_the_dialog_saved(self):
+        import threading
+        self.config.write_text(json.dumps({"environment": "sandbox", "redirect_uri": "http://localhost:0/callback"}))
+        server = self.q.SetupServer({"environment": "sandbox", "redirect_uri": "http://localhost:0/callback"})
+        self.addCleanup(server.server_close)
+        server.callback_path = "/callback"
+        port = server.server_address[1]
+        self.config.write_text(json.dumps({"environment": "production", "redirect_uri": "https://t.example/callback",
+                                           "local_port": port}))
+        with self.mock_enter(lambda cfg: "saved"):
+            self.assertEqual(server.enter_and_reload(), "saved")
+        self.assertEqual((server.cfg["environment"], server.public_host), ("production", "t.example"))
+        self.config.write_text(json.dumps({"environment": "production", "redirect_uri": "https://t.example/callback",
+                                           "local_port": port + 1}))
+        with self.mock_enter(lambda cfg: "saved"):
+            self.assertIn("Close and reopen", server.enter_and_reload())
+
+    def mock_enter(self, fn):
+        from unittest import mock
+        return mock.patch.object(self.q, "enter_keys", fn)
+
+    def test_the_dialog_returns_the_answer_on_output_never_on_a_command_line(self):
+        import subprocess
+        from unittest import mock
+        done = lambda code, out="", err="": subprocess.CompletedProcess([], code, out, err)
+        with mock.patch.object(self.q.subprocess, "run", return_value=done(0, "typed-secret\n")) as run:
+            self.assertEqual(self.q.ask('Say "it"', hidden=True), "typed-secret")
+        argv = run.call_args[0][0]
+        self.assertEqual(argv[:2], ["osascript", "-e"])
+        self.assertIn("with hidden answer", argv[2])
+        self.assertIn('Say \\"it\\"', argv[2])
+        with mock.patch.object(self.q.subprocess, "run", return_value=done(1, "", "execution error: User canceled. (-128)")):
+            self.assertIsNone(self.q.ask("p"))
+        with mock.patch.object(self.q.subprocess, "run", return_value=done(1, "", "boom")), \
+             self.assertRaises(self.q.qbo_keychain.KeychainError):
+            self.q.ask("p")
+        with mock.patch.object(self.q.subprocess, "run", side_effect=FileNotFoundError), \
+             self.assertRaises(self.q.qbo_keychain.KeychainError):
+            self.q.ask("p")
+
+
+class MigrationTests(unittest.TestCase):
+    """Keys left in config.json and a connection left in tokens.json move into the Keychain once."""
+    KEYS = {"client_id": "OLD-ID", "client_secret": "OLD-SECRET-77"}
+    TOKENS = {"realm_id": "9", "access_token": "OLD-ACCESS", "refresh_token": "OLD-REFRESH", "access_expires_at": 5}
+    REST = {"environment": "sandbox", "redirect_uri": "http://localhost:8080/callback",
+            "owners_draw_account_id": "2", "paid_in_capital_account_id": "3"}
+
+    def setUp(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        self.q, self.mock = q, mock
+        self.dir = temp_dir(self)
+        self.config, self.tokens = self.dir / "config.json", self.dir / "tokens.json"
+        for name, value in (("CONFIG_PATH", self.config), ("TOKENS_PATH", self.tokens)):
+            patcher = mock.patch.object(q, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.keychain = FakeKeychain(self)
+        self.config.write_text(json.dumps({**self.REST, **self.KEYS}))
+        self.tokens.write_text(json.dumps(self.TOKENS))
+
+    def test_keys_and_connection_move_and_the_files_keep_only_the_rest(self):
+        import stat
+        said = self.q.migrate_secrets()
+        self.assertEqual((self.keychain.get("sandbox", "client_id"), self.keychain.get("sandbox", "client_secret")),
+                         ("OLD-ID", "OLD-SECRET-77"))
+        self.assertEqual(json.loads(self.keychain.get("sandbox", "tokens")), self.TOKENS)
+        self.assertEqual(json.loads(self.config.read_text()), self.REST)
+        self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), 0o600)
+        self.assertFalse(self.tokens.exists())
+        self.assertEqual(len(said), 3)
+        for line in said:
+            for secret in ("OLD-ID", "OLD-SECRET-77", "OLD-ACCESS", "OLD-REFRESH"):
+                self.assertNotIn(secret, line)
+        self.assertFalse(any(secret in part for argv in self.keychain.argv() for part in argv
+                             for secret in ("OLD-SECRET-77", "OLD-ACCESS", "OLD-REFRESH")))
+
+    def test_a_second_run_changes_and_says_nothing(self):
+        self.q.migrate_secrets()
+        before = (self.config.read_bytes(), self.keychain.items(), len(self.keychain.argv()))
+        self.assertEqual(self.q.migrate_secrets(), [])
+        self.assertEqual((self.config.read_bytes(), self.keychain.items()), before[:2])
+
+    def test_the_connection_goes_to_the_environment_in_config_json(self):
+        self.config.write_text(json.dumps({**self.REST, **self.KEYS, "environment": "production"}))
+        self.q.migrate_secrets()
+        self.assertEqual(self.keychain.get("production", "client_secret"), "OLD-SECRET-77")
+        self.assertIsNotNone(self.keychain.get("production", "tokens"))
+        self.assertEqual([k for k in self.keychain.items() if "sandbox" in k], [])
+
+    def test_linked_files_are_cleaned_through_the_link(self):
+        (self.dir / "sandbox").mkdir()
+        for name in ("config.json", "tokens.json"):
+            (self.dir / "sandbox" / name).write_text((self.dir / name).read_text())
+            (self.dir / name).unlink()
+            (self.dir / name).symlink_to(f"sandbox/{name}")
+        self.q.migrate_secrets()
+        self.assertTrue(self.config.is_symlink())
+        self.assertEqual(json.loads((self.dir / "sandbox" / "config.json").read_text()), self.REST)
+        self.assertFalse((self.dir / "sandbox" / "tokens.json").exists())
+        self.assertFalse(self.tokens.is_symlink())
+
+    def test_example_placeholders_are_dropped_not_stored(self):
+        self.tokens.unlink()
+        self.config.write_text(json.dumps({**self.REST, "client_id": "PASTE-DEVELOPMENT-CLIENT-ID",
+                                           "client_secret": "PASTE-DEVELOPMENT-CLIENT-SECRET"}))
+        self.assertEqual(self.q.migrate_secrets(), [])
+        self.assertEqual(json.loads(self.config.read_text()), self.REST)
+        self.assertEqual(self.keychain.items(), {})
+
+    def test_a_different_value_already_in_the_keychain_is_kept_and_the_file_field_stays(self):
+        self.keychain.put("sandbox", "client_secret", "NEWER-IN-KEYCHAIN")
+        self.keychain.put("sandbox", "tokens", '{"realm_id":"1"}')
+        said = self.q.migrate_secrets()
+        self.assertEqual(self.keychain.get("sandbox", "client_secret"), "NEWER-IN-KEYCHAIN")
+        self.assertEqual(self.keychain.get("sandbox", "tokens"), '{"realm_id":"1"}')
+        self.assertEqual(self.keychain.get("sandbox", "client_id"), "OLD-ID")
+        self.assertEqual(json.loads(self.config.read_text()), {**self.REST, "client_secret": "OLD-SECRET-77"})
+        self.assertTrue(self.tokens.exists())
+        self.assertEqual(len([l for l in said if "different" in l]), 2)
+
+    def test_a_keychain_that_cannot_be_written_leaves_every_file_alone(self):
+        before = (self.config.read_bytes(), self.tokens.read_bytes())
+        with self.mock.patch.dict(self.q.qbo_keychain.__dict__, {"SECURITY": "/nonexistent/security"}):
+            with self.assertRaises(self.q.qbo_keychain.KeychainError):
+                self.q.migrate_secrets()
+        self.assertEqual((self.config.read_bytes(), self.tokens.read_bytes()), before)
+
+    def test_unreadable_or_unrelated_files_are_left_alone(self):
+        self.tokens.write_text("{oops")
+        said = self.q.migrate_secrets()
+        self.assertTrue(self.tokens.exists())
+        self.assertEqual(self.keychain.get("sandbox", "tokens"), None)
+        self.assertEqual(len([l for l in said if "tokens.json could not be read" in l]), 1)
+        self.config.write_text("{oops")
+        self.assertEqual(self.q.migrate_secrets(), [])
+        self.config.unlink()
+        self.assertEqual(self.q.migrate_secrets(), [])
+
+    def test_every_command_migrates_before_it_starts(self):
+        import contextlib, io
+        for command in ("dry-run", "setup"):
+            with self.subTest(command=command), self.mock.patch.object(self.q.sys, "argv", ["x", command]), \
+                 self.mock.patch.object(self.q, "setup"), self.mock.patch.object(self.q, "QBO", side_effect=SystemExit(0)):
+                self.config.write_text(json.dumps({**self.REST, **self.KEYS}))
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
+                    self.q.run_command()
+                self.assertEqual(json.loads(self.config.read_text()), self.REST)
+                self.assertIn("Moved client_secret", out.getvalue())
 
 
 class AcceptVerdictNamesTests(unittest.TestCase):

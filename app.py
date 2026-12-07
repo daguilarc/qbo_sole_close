@@ -1,8 +1,8 @@
 """Mac app entry point: double-click to open the setup page in your browser.
 
 PyInstaller bundles this file, qbo_sole_close.py, the qbo_rule program and Python into
-"QBO Sole Close.app". Your keys, connection and log live in
-~/Library/Application Support/qbo_sole_close/.
+"QBO Sole Close.app". Your app keys and QuickBooks connection live in your Mac's Keychain;
+your chosen accounts and the log live in ~/Library/Application Support/qbo_sole_close/.
 """
 import os
 import subprocess
@@ -45,6 +45,14 @@ def main():
     if getattr(sys, "frozen", False):
         os.chmod(q.DATA_DIR, 0o700)   # the app's own folder: only you can open it
     cfg, _ = q.setup_config()
+    told = q.migrate_secrets()   # keys or a connection an older version left in a file
+    if told:
+        alert("\n".join(told))
+    if not q.has_keys(cfg):   # first launch: ask for the keys in a native dialog
+        told = q.enter_keys(cfg)
+        cfg, _ = q.setup_config()   # the dialog may have chosen production and its redirect address
+        if not q.has_keys(cfg):
+            alert(told)
     address = page_address(q, cfg)
     if page_running(address):   # already open from an earlier double-click: show it again
         webbrowser.open(f"http://{address}/")

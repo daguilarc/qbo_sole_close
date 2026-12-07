@@ -31,8 +31,9 @@ The entry is dated the first day of the new fiscal year (QuickBooks moves last
 year's net income into Retained Earnings that day) and numbered CLOSE-<year>;
 a second run for the same year stops instead of posting twice.
 
-Only the Python standard library is used, plus the `qbo_rule` program. config.json holds your app keys and
-chosen accounts; tokens.json holds the saved connection. Keep both private.
+Only the Python standard library is used, plus the `qbo_rule` program. Your Intuit app keys and the saved
+QuickBooks connection live in the macOS Keychain (qbo_keychain.py), kept apart for sandbox and production;
+config.json holds only the environment, the redirect address and the chosen accounts.
 """
 import argparse
 import base64
@@ -57,6 +58,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
+import qbo_keychain
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -70,7 +73,7 @@ def data_dir():
 
 DATA_DIR = data_dir()
 CONFIG_PATH = DATA_DIR / "config.json"
-TOKENS_PATH = DATA_DIR / "tokens.json"
+TOKENS_PATH = DATA_DIR / "tokens.json"   # only read to move an old connection into the Keychain
 LOG_PATH = DATA_DIR / "qbo_sole_close.log"
 DEFAULT_REDIRECT = "http://localhost:8080/callback"
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
@@ -286,8 +289,187 @@ def redirect_problem(uri):
     return ""
 
 
+KEY_ACCOUNTS = ("client_id", "client_secret")
+TOKEN_ACCOUNT = "tokens"
+
+
+def keychain_service(env):
+    return qbo_keychain.service_for(env)
+
+
+def key_commands(env):
+    """The two Terminal commands that add this environment's keys; each asks for its value."""
+    return "\n".join(f"  security add-generic-password -U -s {keychain_service(env)} -a {name} -w"
+                     for name in KEY_ACCOUNTS)
+
+
+def missing_keys_message(env):
+    return (f"The Intuit app keys for {env} are not in your Mac's Keychain. Add them in Terminal; each "
+            "command asks for its value, so it never shows on screen or in your shell history:\n"
+            + key_commands(env))
+
+
 def has_keys(cfg):
-    return all(cfg.get(k) and not str(cfg[k]).startswith("PASTE-") for k in ("client_id", "client_secret"))
+    return all(qbo_keychain.read(keychain_service(cfg["environment"]), name) for name in KEY_ACCOUNTS)
+
+
+def app_key(env, name):
+    """One of your Intuit app's keys, read from the Keychain at the moment it is needed."""
+    value = qbo_keychain.read(keychain_service(env), name)
+    if not value:
+        sys.exit(missing_keys_message(env))
+    return value
+
+
+def has_tokens(env):
+    return qbo_keychain.read(keychain_service(env), TOKEN_ACCOUNT) is not None
+
+
+def load_tokens(env):
+    """The saved QuickBooks connection for this environment, or None."""
+    text = qbo_keychain.read(keychain_service(env), TOKEN_ACCOUNT)
+    return None if text is None else json.loads(text)
+
+
+def applescript_text(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def ask(prompt, default="", hidden=False):
+    """Ask in a native macOS dialog; the answer comes back on osascript's output, never its
+    command line. None when the dialog was cancelled."""
+    script = (f"text returned of (display dialog {applescript_text(prompt)} default answer "
+              f'{applescript_text(default)} with title "QBO Sole Close"{" with hidden answer" if hidden else ""})')
+    try:
+        done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    except FileNotFoundError:
+        raise qbo_keychain.KeychainError("Keys can be entered in a dialog only on a Mac.") from None
+    if done.returncode != 0:
+        if "-128" in done.stderr:   # the Cancel button
+            return None
+        raise qbo_keychain.KeychainError(f"The key dialog failed (osascript exit {done.returncode}).")
+    return done.stdout.removesuffix("\n")
+
+
+def choose_environment(prompt, current):
+    """Ask sandbox or production with two buttons; None when cancelled."""
+    script = (f"button returned of (display dialog {applescript_text(prompt)} with title \"QBO Sole Close\" "
+              f'buttons {{"Cancel", "production", "sandbox"}} default button {applescript_text(current)} '
+              'cancel button "Cancel")')
+    try:
+        done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    except FileNotFoundError:
+        raise qbo_keychain.KeychainError("Keys can be entered in a dialog only on a Mac.") from None
+    if done.returncode != 0:
+        if "-128" in done.stderr:
+            return None
+        raise qbo_keychain.KeychainError(f"The key dialog failed (osascript exit {done.returncode}).")
+    return done.stdout.strip()
+
+
+def enter_keys(cfg, ask=ask, choose=choose_environment):
+    """Ask in native dialogs which environment (sandbox or production), for production its HTTPS
+    redirect address, then that environment's app keys. The keys go to the Keychain; the
+    environment and redirect address go to config.json. Nothing is saved until every answer is
+    in and valid. Returns what to tell the user. A blank secret keeps the saved one; new keys
+    end the old connection, which belongs to the old app."""
+    env = choose("Which Intuit app are these keys for?", cfg["environment"])
+    if env is None:
+        return "No keys were changed."
+    if env not in API_BASE:
+        return "Choose sandbox or production. Nothing was saved."
+    try:
+        saved_cfg = json.loads(CONFIG_PATH.read_text())
+    except (OSError, json.JSONDecodeError):
+        saved_cfg = {}
+    redirect = saved_cfg.get("redirect_uri") or cfg.get("redirect_uri") or DEFAULT_REDIRECT
+    if env == "production":
+        redirect = ask("The HTTPS redirect address registered on your production Intuit app "
+                       "(a tunnel such as ngrok; it must end in the same path, /callback by default):",
+                       default=redirect if redirect.startswith("https://") else "https://")
+        if redirect is None:
+            return "No keys were changed."
+        redirect = redirect.strip()
+        problem = redirect_problem(redirect) or ("" if redirect.startswith("https://")
+                                                 else "A production redirect address must start with https://.")
+        if problem:
+            return f"{problem} Nothing was saved."
+    elif urllib.parse.urlparse(redirect).hostname not in LOCAL_HOSTS:   # a production tunnel address
+        redirect = DEFAULT_REDIRECT
+    svc = keychain_service(env)
+    old = {name: qbo_keychain.read(svc, name) or "" for name in KEY_ACCOUNTS}
+    cid = ask(f"Client ID of your Intuit app ({env} keys, from developer.intuit.com):", default=old["client_id"])
+    if cid is None:
+        return "No keys were changed."
+    secret = ask(f"Client secret of the same app ({env})." + (" Leave blank to keep the saved one." if old["client_secret"] else ""),
+                 hidden=True)
+    if secret is None:
+        return "No keys were changed."
+    new = {"client_id": cid.strip(), "client_secret": secret.strip() or old["client_secret"]}
+    if not all(new.values()):
+        return "Both the client ID and the client secret are needed. Nothing was saved."
+    if (env, redirect) != (saved_cfg.get("environment"), saved_cfg.get("redirect_uri")):
+        write_private(CONFIG_PATH, {**saved_cfg, "environment": env, "redirect_uri": redirect})
+    if new == old:
+        return f"Saved the {env} choice; these keys were already in the Keychain."
+    for name in KEY_ACCOUNTS:
+        qbo_keychain.write(svc, name, new[name])
+    qbo_keychain.delete(svc, TOKEN_ACCOUNT)   # a connection made with other keys must not reach this app's company
+    return f"Keys saved in your Mac's Keychain ({env}). Connect to QuickBooks next."
+
+
+def migrate_secrets():
+    """Move keys left in config.json and a connection left in tokens.json into the Keychain,
+    once, and take them out of the files (the rest of config.json stays). Returns what to tell
+    the user. Nothing leaves a file until the Keychain is read back holding the same value; a
+    value the Keychain already holds with a different content is left alone in its file."""
+    said = []
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else None
+    except (json.JSONDecodeError, OSError):
+        cfg = None
+    if not isinstance(cfg, dict) or cfg.get("environment") not in API_BASE:
+        return said
+    svc = keychain_service(cfg["environment"])
+
+    def move(account, value, source):
+        """True once the Keychain holds `value`."""
+        held = qbo_keychain.read(svc, account)
+        if held is None:
+            qbo_keychain.write(svc, account, value)
+            held = qbo_keychain.read(svc, account)
+        if held != value:
+            said.append(f"{source} has a different {account} than the Keychain item {svc}; "
+                        f"left it in the file. Remove it from {source} yourself once you know which to keep.")
+            return False
+        return True
+
+    scrubbed = False
+    for name in KEY_ACCOUNTS:
+        value = cfg.get(name)
+        if value is None:
+            continue
+        if not value or str(value).startswith("PASTE-"):   # the example file's placeholder
+            del cfg[name]
+            scrubbed = True
+        elif move(name, str(value), "config.json"):
+            del cfg[name]
+            scrubbed = True
+            said.append(f"Moved {name} from config.json into your Mac's Keychain ({svc}).")
+    if scrubbed:
+        write_private(CONFIG_PATH, cfg)
+    if TOKENS_PATH.exists():
+        try:
+            saved = json.dumps(json.loads(TOKENS_PATH.read_text()), sort_keys=True, separators=(",", ":"))
+        except (json.JSONDecodeError, OSError):
+            said.append("tokens.json could not be read, so it was left where it is.")
+        else:
+            if move(TOKEN_ACCOUNT, saved, "tokens.json"):
+                TOKENS_PATH.resolve().unlink()
+                if TOKENS_PATH.is_symlink():
+                    TOKENS_PATH.unlink()
+                said.append(f"Moved your QuickBooks connection from tokens.json into your Mac's Keychain ({svc}).")
+    return said
 
 
 def setup_config():
@@ -299,10 +481,10 @@ def setup_config():
     try:
         cfg.update(json.loads(CONFIG_PATH.read_text()))
     except (json.JSONDecodeError, OSError) as e:
-        return cfg, f"config.json could not be read ({e}). Enter your keys again."
+        return cfg, f"config.json could not be read ({e})."
     if cfg.get("environment") not in API_BASE:
         cfg["environment"] = "sandbox"
-        return cfg, 'The saved environment was not "sandbox" or "production"; check your keys.'
+        return cfg, 'The saved environment was not "sandbox" or "production"; check config.json.'
     problem = redirect_problem(cfg.get("redirect_uri", ""))
     if problem:
         cfg["redirect_uri"] = DEFAULT_REDIRECT
@@ -348,7 +530,8 @@ def endpoints(cfg):
 
 def token_request(cfg, form):
     """POST to Intuit's token endpoint (authorization_code or refresh_token grant)."""
-    basic = base64.b64encode(f"{cfg['client_id']}:{cfg['client_secret']}".encode()).decode()
+    env = cfg["environment"]
+    basic = base64.b64encode(f"{app_key(env, 'client_id')}:{app_key(env, 'client_secret')}".encode()).decode()
     req = urllib.request.Request(
         endpoints(cfg)["token_endpoint"], data=urllib.parse.urlencode(form).encode(), method="POST",
         headers={"Authorization": f"Basic {basic}", "Accept": "application/json",
@@ -363,31 +546,37 @@ def token_request(cfg, form):
         sys.exit(unreachable(e))
 
 
-def save_tokens(tok, realm_id):
-    write_private(TOKENS_PATH, {
+def save_tokens(env, tok, realm_id):
+    """Save the connection in this environment's Keychain item; returns what was saved."""
+    saved = {
         "realm_id": realm_id,
         "access_token": tok["access_token"],
         "refresh_token": tok["refresh_token"],
         "access_expires_at": time.time() + int(tok.get("expires_in", 3600)) - 60,
         "refresh_expires_in": tok.get("x_refresh_token_expires_in"),
         "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-    })
+    }
+    qbo_keychain.write(keychain_service(env), TOKEN_ACCOUNT,
+                       json.dumps(saved, sort_keys=True, separators=(",", ":")))
+    return saved
 
 
 class QBO:
     def __init__(self):
         self.cfg = load_config()
-        if not TOKENS_PATH.exists():
+        env = self.cfg["environment"]
+        if not has_keys(self.cfg):
+            sys.exit(missing_keys_message(env))
+        self.tokens = load_tokens(env)
+        if self.tokens is None:
             sys.exit("Not connected yet. Run:  python3 qbo_sole_close.py setup")
-        self.tokens = json.loads(TOKENS_PATH.read_text())
-        self.base = f"{API_BASE[self.cfg['environment']]}/v3/company/{self.tokens['realm_id']}"
+        self.base = f"{API_BASE[env]}/v3/company/{self.tokens['realm_id']}"
 
     def refresh(self):
         """New access token. Intuit rotates the refresh token, so the new one is always saved."""
         tok = token_request(self.cfg, {"grant_type": "refresh_token",
                                        "refresh_token": self.tokens["refresh_token"]})
-        save_tokens(tok, self.tokens["realm_id"])
-        self.tokens = json.loads(TOKENS_PATH.read_text())
+        self.tokens = save_tokens(self.cfg["environment"], tok, self.tokens["realm_id"])
 
     def request(self, method, path, params=None, body=None):
         if time.time() >= self.tokens.get("access_expires_at", 0):
@@ -522,7 +711,7 @@ def account_label(a):
 
 def connect_url(cfg, state):
     return endpoints(cfg)["authorization_endpoint"] + "?" + urllib.parse.urlencode({
-        "client_id": cfg["client_id"], "response_type": "code", "scope": SCOPE,
+        "client_id": app_key(cfg["environment"], "client_id"), "response_type": "code", "scope": SCOPE,
         "redirect_uri": cfg["redirect_uri"], "state": state})
 
 
@@ -537,8 +726,8 @@ def local_port(cfg):
 
 
 class SetupServer(ThreadingHTTPServer):
-    """Serves the setup page. `new_qbo` and `read` are swappable for tests."""
-    def __init__(self, cfg, new_qbo=None, read=None, problem=""):
+    """Serves the setup page. `new_qbo`, `read` and `ask_keys` are swappable for tests."""
+    def __init__(self, cfg, new_qbo=None, read=None, problem="", ask_keys=None):
         redirect = urllib.parse.urlparse(cfg["redirect_uri"])
         port = local_port(cfg)
         self.cfg, self.callback_path, self.problem = cfg, redirect.path, problem
@@ -548,10 +737,22 @@ class SetupServer(ThreadingHTTPServer):
         self.public_host = redirect.netloc
         self.form_token, self.state = secrets.token_urlsafe(24), secrets.token_urlsafe(16)
         self.new_qbo, self.read = new_qbo or QBO, read or read_books
+        self.ask_keys = ask_keys or self.enter_and_reload
         self.post_lock = threading.Lock()   # one post at a time: never two CLOSE entries
         self.done, self.last_seen = False, time.time()
         self.daemon_threads = True
         super().__init__(("localhost", port), SetupHandler)
+
+
+    def enter_and_reload(self):
+        """Run the key dialog, then take up the environment and redirect address it saved."""
+        told = enter_keys(self.cfg)
+        cfg, _ = setup_config()
+        redirect = urllib.parse.urlparse(cfg["redirect_uri"])
+        if local_port(cfg) != self.server_address[1] or redirect.path != self.callback_path:
+            return told + " Close and reopen QBO Sole Close for the new redirect address to take effect."
+        self.cfg, self.public_host = cfg, redirect.netloc
+        return told
 
 
 class SetupHandler(BaseHTTPRequestHandler):
@@ -602,10 +803,13 @@ class SetupHandler(BaseHTTPRequestHandler):
             return self.send_page("<p>Setup closed. You can close this tab.</p>")
         if path in ("/preview", "/save"):
             return self.send_page(self.render(form, save=(path == "/save")))
-        if path == "/keys-form":
-            return self.send_page(self.render_keys())
-        if path == "/keys":
-            return self.send_page(self.save_keys(form))
+        if path == "/change-keys":   # asks in a Mac dialog; no key ever passes through this page
+            try:
+                told = self.server.ask_keys()
+            except qbo_keychain.KeychainError as e:
+                log_error(str(e))
+                told = str(e)
+            return self.send_page(f"<p>{esc(told)}</p>" + self.render())
         if path == "/post":
             return self.send_page(self.post_close(form))
         self.send_page("<p>Not found.</p>", 404)
@@ -626,10 +830,13 @@ class SetupHandler(BaseHTTPRequestHandler):
         try:
             tok = token_request(self.server.cfg, {"grant_type": "authorization_code", "code": q["code"],
                                                   "redirect_uri": self.server.cfg["redirect_uri"]})
-            save_tokens(tok, q["realmId"])
+            save_tokens(self.server.cfg["environment"], tok, q["realmId"])
         except SystemExit as e:
             log_error(e.code)
             return self.send_page(f"<p class=err>{esc(e.code)}</p>" + back)
+        except qbo_keychain.KeychainError as e:
+            log_error(str(e))
+            return self.send_page(f"<p class=err>{esc(e)}</p>" + back)
         self.send_response(303)
         self.send_header("Location", f"http://{self.server.expected_host}/")   # back to the local page
         self.end_headers()
@@ -639,65 +846,29 @@ class SetupHandler(BaseHTTPRequestHandler):
         return (f'<p><a href="{esc(connect_url(self.server.cfg, self.server.state))}">'
                 f"<button type=button>{word} to QuickBooks</button></a></p>")
 
-    def keys_button(self):
-        return (f'<form method=post action="/keys-form">{self.token_input()}'
-                "<button>Change app keys</button></form>")
+    def keys_button(self, label="Change app keys"):
+        return (f'<form method=post action="/change-keys">{self.token_input()}'
+                f"<button>{label}</button></form>")
 
     def token_input(self):
         return f'<input type=hidden name=form_token value="{esc(self.server.form_token)}">'
 
-    def render_keys(self, problem="", values=None):
-        """The form for your own Intuit app's keys. The secret is never put back in the page."""
-        cfg, values = self.server.cfg, values or {}
-        cid = values.get("client_id", cfg.get("client_id", "") if has_keys(cfg) else "")
-        env = values.get("environment", cfg.get("environment", "sandbox"))
-        redirect = values.get("redirect_uri", cfg.get("redirect_uri", DEFAULT_REDIRECT))
-        secret_hint = "leave blank to keep the saved one" if has_keys(cfg) else ""
-        envs = "".join(f'<option value="{e}"{" selected" if e == env else ""}>{e}</option>' for e in API_BASE)
-        return ((f"<p class=err>{esc(problem)}</p>" if problem else "")
-                + "<h2>Your Intuit app keys</h2><p>Use your own app's keys from developer.intuit.com "
-                "(your app's Keys &amp; credentials page). Register the redirect address below on that "
-                "app exactly as written. The keys stay on this Mac.</p>"
-                f'<form method=post action="/keys">{self.token_input()}'
-                f'<label for=client_id>Client ID</label><input id=client_id name=client_id value="{esc(cid)}" size=60>'
-                f'<label for=client_secret>Client secret</label><input id=client_secret name=client_secret '
-                f'type=password placeholder="{secret_hint}" size=60>'
-                f'<label for=environment>Environment</label><select id=environment name=environment>{envs}</select>'
-                f'<label for=redirect_uri>Redirect address</label><input id=redirect_uri name=redirect_uri '
-                f'value="{esc(redirect)}" size=60><button>Save keys</button></form>')
-
-    def save_keys(self, form):
-        cfg = dict(self.server.cfg)
-        cid = form.get("client_id", "").strip()
-        secret = form.get("client_secret", "").strip() or (cfg.get("client_secret", "") if has_keys(cfg) else "")
-        env, redirect = form.get("environment", ""), form.get("redirect_uri", "").strip()
-        values = {"client_id": cid, "environment": env, "redirect_uri": redirect}
-        if not cid or not secret:
-            return self.render_keys("Enter both the client ID and the client secret.", values)
-        if env not in API_BASE:
-            return self.render_keys("Choose sandbox or production.", values)
-        problem = redirect_problem(redirect)
-        u = urllib.parse.urlparse(redirect)
-        if not problem and u.path != self.server.callback_path:
-            problem = f"The redirect address must end in {self.server.callback_path}."
-        if not problem and u.hostname in LOCAL_HOSTS and u.netloc != self.server.expected_host:
-            problem = f"A localhost redirect address must be http://{self.server.expected_host}{self.server.callback_path}."
-        if problem:
-            return self.render_keys(problem, values)
-        new_app = (cid, secret, env) != (cfg.get("client_id"), cfg.get("client_secret"), cfg.get("environment"))
-        cfg.update(client_id=cid, client_secret=secret, environment=env, redirect_uri=redirect)
-        write_private(CONFIG_PATH, cfg)
-        self.server.cfg, self.server.public_host = cfg, u.netloc
-        if new_app:   # a connection made with other keys must not reach this app's company
-            TOKENS_PATH.resolve().unlink(missing_ok=True)
-        return "<p class=ok>Keys saved.</p>" + self.render()
-
     def render(self, form=None, save=False):
         note = f"<p class=err>{esc(self.server.problem)}</p>" if self.server.problem else ""
         self.server.problem = ""
-        if not has_keys(self.server.cfg):
-            return note + self.render_keys()
-        if not TOKENS_PATH.exists():
+        env = self.server.cfg["environment"]
+        try:
+            keys = has_keys(self.server.cfg)
+            connected = keys and has_tokens(env)
+        except qbo_keychain.KeychainError as e:
+            log_error(f"{type(e).__name__}: {e}")
+            return note + f"<p class=err>{esc(e)}</p>" + self.keys_button()
+        if not keys:
+            return (note + f"<p>No Intuit app keys are saved for {esc(env)} yet. Click the button to enter "
+                    "them in a Mac dialog, or add them in Terminal (each command asks for its value, so it "
+                    f"never shows on screen or in your shell history):</p><pre>{esc(key_commands(env))}</pre>"
+                    + self.keys_button("Enter app keys"))
+        if not connected:
             return note + "<p>Not connected to QuickBooks yet.</p>" + self.connect_html() + self.keys_button()
         try:
             qbo = self.server.new_qbo()
@@ -715,7 +886,7 @@ class SetupHandler(BaseHTTPRequestHandler):
         except BadAmountError as e:   # bad data in the report; reconnecting would not help
             log_error(str(e))
             return note + f"<p class=err>{esc(e)} Nothing was posted.</p>" + self.keys_button()
-        except Exception as e:  # e.g. a damaged tokens.json; keep the page up and offer Reconnect
+        except Exception as e:  # e.g. a damaged saved connection; keep the page up and offer Reconnect
             log_error(f"{type(e).__name__}: {e}")
             return (note + f"<p class=err>{esc(type(e).__name__)}: {esc(e)}</p>"
                     + self.connect_html(again=True) + self.keys_button())
@@ -979,6 +1150,9 @@ def main():
     except BadAmountError as e:   # bad data in the report, not a crash: say so plainly
         log_error(str(e))
         sys.exit(f"{e} Nothing was posted.\n(Saved in {LOG_PATH.name}. Support: {SUPPORT_URL})")
+    except qbo_keychain.KeychainError as e:   # the Keychain failed: say so, with no secret in the text
+        log_error(str(e))
+        sys.exit(f"{e}\n(Saved in {LOG_PATH.name}. Support: {SUPPORT_URL})")
     except RuleProgramError as e:   # the program failed, not the books: say so plainly
         log_error(str(e))
         sys.exit(f"{e} Nothing was posted.\n(Saved in {LOG_PATH.name}. Support: {SUPPORT_URL})")
@@ -993,6 +1167,8 @@ def run_command():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["setup", "connect", "accounts", "dry-run", "close", "refresh", "dump-report"])
     cmd = ap.parse_args().command
+    for line in migrate_secrets():
+        print(line)
 
     if cmd in ("setup", "connect", "accounts"):
         setup(*setup_config())
