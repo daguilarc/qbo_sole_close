@@ -1,0 +1,259 @@
+.github/workflows/ci.yml:28:      # Nagini (a Python verifier) needs Java. It proves closing_rule.py meets the
+.github/workflows/ci.yml:33:      - uses: actions/setup-java@v4
+.github/workflows/ci.yml:36:          java-version: "21"
+.github/workflows/ci.yml:37:      - name: Install Nagini
+.github/workflows/ci.yml:38:        run: python -m pip install nagini==1.3.1
+.github/workflows/ci.yml:40:      # Includes Nagini's proof of closing_rule.py. REQUIRE_NAGINI turns that
+.github/workflows/ci.yml:44:          REQUIRE_NAGINI: "1"
+.gitignore:7:.venv-nagini/
+README.md:6:The rule that decides the entry sits in its own small file, `closing_rule.py`, because
+README.md:7:Nagini, the tool that proves the Python code always does what a written specification of
+README.md:119:In accounting terms, Lean establishes rules for Nagini to audit. Lean writes the policy:
+README.md:121:and a proof that exactly one entry can satisfy. Nagini audits the Python rule the script
+README.md:188:text to whole cents (`to_cents`), which reads text that Nagini cannot read;
+README.md:190:QuickBooks account names and "Debit" or "Credit". Unit tests cover those. Nagini proves the
+README.md:192:the rule's answer, and debits equal credits. Nagini also proves that the Python closing
+README.md:195:Nagini's `Assert`s.
+README.md:268:account or API key: Lean and Nagini run offline.
+README.md:386:sandbox; Nagini proves them along with the rest of the rule.
+README.md:521:| `app.py` | starts the Mac app (opens the setup page); PyInstaller bundles it with Python |
+README.md:523:| `environment.yml` | conda environment for the verification tools (Python, Java, Nagini); not needed to run the close |
+README.md:524:| `closing_rule.py` | the closing rule, its journal lines and the setup page's account rule, with the Nagini assertions that restate `Spec`, the Lean entries and `AcceptSpec` |
+README.md:545:**The Python rules, checked by Nagini.** Nagini is a verifier for Python. `closing_rule.py`
+README.md:547:specification as one Nagini `Assert` per clause:
+README.md:549:- `plan_cents`, the closing rule over whole cents, and `closing_rule_spec`, which restates
+README.md:551:  stores an outcome (Lean's `Outcome` type needs none). With R13 and R14, Nagini's proof shows `plan_cents` gives the same outcome as
+README.md:553:- `entry_count` and `entry_line`, the journal lines for that outcome as whole numbers
+README.md:554:  (account, debit or credit, cents), and `entry_lines_spec`, which restates the Lean
+README.md:558:- `accept_code`, the setup page's account rule, and `account_rule_spec`, which restates
+README.md:559:  `AcceptSpec`. With S2 and S3, Nagini's proof shows `accept_code` gives the same verdict
+README.md:567:on every push. That workflow builds the Lean model, installs Java and Nagini 1.3.1, and runs
+README.md:568:the tests with `REQUIRE_NAGINI=1`, which turns a missing Nagini into a failure instead of
+README.md:571:Python tests and skips the Nagini check when Nagini is missing.
+README.md:584:To run the Nagini check yourself, create the verification environment from
+README.md:585:`environment.yml` once, with conda. It holds Python, Java and Nagini at the versions that
+README.md:590:conda env create -f environment.yml
+README.md:592:nagini closing_rule.py
+README.md:595:A passing run prints `Verification successful`. Without Nagini, or when Nagini can't start
+README.md:596:(for example, no Java), the test `test_closing_rule_verifies_with_nagini` skips. The test
+README.md:597:finds `nagini` on your PATH or in a `.venv-nagini` folder inside the repository.
+README.md:608:2.0, source at <https://github.com/certifi/python-certifi>), and PyInstaller's launcher (GPL
+_config.yml:8:  - .venv-nagini
+_config.yml:13:  - environment.yml
+app.py:3:PyInstaller bundles this file, qbo_sole_close.py, closing_rule.py and Python into
+closing_rule.py:1:"""The closing rule and the setup page's account rule, verified with Nagini.
+closing_rule.py:3:Formal model: formal/QboSoleClose.lean. `closing_rule_spec` restates the Lean
+closing_rule.py:6:`plan` gives. `account_rule_spec` restates
+closing_rule.py:8:is the one `accept` gives. Nagini proves `plan_cents` and `accept_code` meet
+closing_rule.py:9:them for every input:  nagini closing_rule.py
+closing_rule.py:16:The journal lines of an outcome are `entry_count` lines, `entry_line(.., i)` for
+closing_rule.py:17:i = 0, 1, ... Each line is (account, side, cents). `entry_lines_spec` restates the Lean
+closing_rule.py:19:Nagini proves `entry_count` and `entry_line` meet it for every input.
+closing_rule.py:26:from nagini_contracts.contracts import Acc, Assert, Implies, Pure, Requires, list_pred
+closing_rule.py:35:def plan_cents(re: int, draw: int, cap: int) -> Tuple[int, int, int]:
+closing_rule.py:45:def closing_rule_spec(re: int, draw: int, cap: int) -> None:
+closing_rule.py:46:    """Checked by Nagini only; never called. Restates the Lean `Spec` (and the
+closing_rule.py:47:    `Posting` structure it uses) for the outcome `o = plan_cents(...)`, one Assert
+closing_rule.py:53:    o = plan_cents(re, draw, cap)
+closing_rule.py:85:def entry_count(re: int, draw: int, cap: int) -> int:
+closing_rule.py:89:    if plan_cents(re, draw, cap)[0] == RECLASSIFY:
+closing_rule.py:91:    if plan_cents(re, draw, cap)[0] == POST:
+closing_rule.py:92:        if plan_cents(re, draw, cap)[2] > 0:
+closing_rule.py:99:def entry_line(re: int, draw: int, cap: int, i: int) -> Tuple[int, int, int]:
+closing_rule.py:100:    """Journal line i (account, side, cents) of the outcome `plan_cents(re, draw, cap)`."""
+closing_rule.py:101:    if plan_cents(re, draw, cap)[0] == RECLASSIFY:
+closing_rule.py:103:            return (OWNERS_DRAW_ACCT, DEBIT, plan_cents(re, draw, cap)[1])
+closing_rule.py:104:        return (PAID_IN_CAPITAL_ACCT, CREDIT, plan_cents(re, draw, cap)[1])
+closing_rule.py:106:        return (RETAINED_EARNINGS_ACCT, DEBIT, plan_cents(re, draw, cap)[1])
+closing_rule.py:107:    if i == 1 and plan_cents(re, draw, cap)[2] > 0:
+closing_rule.py:108:        return (PAID_IN_CAPITAL_ACCT, DEBIT, plan_cents(re, draw, cap)[2])
+closing_rule.py:109:    return (OWNERS_DRAW_ACCT, CREDIT, plan_cents(re, draw, cap)[1] + plan_cents(re, draw, cap)[2])
+closing_rule.py:115:    if i < entry_count(re, draw, cap):
+closing_rule.py:116:        if entry_line(re, draw, cap, i)[1] == side:
+closing_rule.py:117:            return entry_line(re, draw, cap, i)[2]
+closing_rule.py:121:def entry_lines_spec(re: int, draw: int, cap: int) -> None:
+closing_rule.py:122:    """Checked by Nagini only; never called. Restates the Lean entries for the outcome
+closing_rule.py:123:    `o = plan_cents(...)`, and `Transaction`'s proof that debits equal credits."""
+closing_rule.py:124:    o = plan_cents(re, draw, cap)
+closing_rule.py:125:    n = entry_count(re, draw, cap)
+closing_rule.py:129:                   and entry_line(re, draw, cap, 0) == (OWNERS_DRAW_ACCT, DEBIT, o[1])
+closing_rule.py:130:                   and entry_line(re, draw, cap, 1) == (PAID_IN_CAPITAL_ACCT, CREDIT, o[1])))
+closing_rule.py:134:                   and entry_line(re, draw, cap, 0) == (RETAINED_EARNINGS_ACCT, DEBIT, o[1])
+closing_rule.py:135:                   and entry_line(re, draw, cap, 1) == (OWNERS_DRAW_ACCT, CREDIT, o[1] + o[2])))
+closing_rule.py:139:                   and entry_line(re, draw, cap, 0) == (RETAINED_EARNINGS_ACCT, DEBIT, o[1])
+closing_rule.py:140:                   and entry_line(re, draw, cap, 1) == (PAID_IN_CAPITAL_ACCT, DEBIT, o[2])
+closing_rule.py:141:                   and entry_line(re, draw, cap, 2) == (OWNERS_DRAW_ACCT, CREDIT, o[1] + o[2])))
+closing_rule.py:159:def accept_code(draw: Optional[str], cap: Optional[str], equity: List[str], re: str,
+closing_rule.py:175:def account_rule_spec(draw: Optional[str], cap: Optional[str], equity: List[str], re: str,
+closing_rule.py:177:    """Checked by Nagini only; never called. Each Assert is one clause of the Lean
+closing_rule.py:181:    o = accept_code(draw, cap, equity, re, draw_balance, confirmed)
+environment.yml:1:# Verification tools for qbo_sole_close: Nagini (a verifier for Python) and the
+environment.yml:2:# Java it runs on. Running the close itself needs none of this, because
+environment.yml:6:# Pinned to the versions that verified closing_rule.py on 2026-11-29: Python
+environment.yml:10:#   conda env create -f environment.yml
+environment.yml:20:      - nagini==1.3.1
+environment.yml:21:      - jpype1==1.7.1
+formal/QboSoleClose.lean:28:implementation refuses sub-cent input (`to_cents` in `qbo_sole_close.py`) rather
+formal/QboSoleClose.lean:35:that. `closing_rule.py` restates the same conditions as Nagini `Assert`s, and
+formal/QboSoleClose.lean:36:Nagini proves the Python rule `plan_cents` meets them for every input
+formal/QboSoleClose.lean:37:(`nagini closing_rule.py`, run by test_qbo_sole_close.py). The setup page's
+formal/QboSoleClose.lean:39:prove a verdict meets it exactly when it is `accept`'s, and Nagini proves the
+formal/QboSoleClose.lean:40:Python `accept_code` meets it.
+formal/QboSoleClose.lean:165:the judgment `positiveDrawIsContribution`. `closing_rule.py` transcribes the
+formal/QboSoleClose.lean:166:same conditions as the `Assert`s in `closing_rule_spec`, which Nagini proves
+formal/QboSoleClose.lean:167:`plan_cents` meets for every input. `Spec` never mentions `plan`. -/
+openspec/archive/2026-11-16-verification-audit.md:24:   rounding) on all three input balances was replaced by `to_cents`, which
+openspec/changes/desktop-app/design.md:5:`getattr(sys, "frozen", False)` (PyInstaller sets it), else `HERE`.
+openspec/changes/desktop-app/design.md:49:`qbo_sole_close.main()`. Build: `pyinstaller --windowed --name "QBO Sole Close"
+openspec/changes/desktop-app/proposal.md:23:- `app.py` starts the setup page; PyInstaller builds `QBO Sole Close.app`
+openspec/changes/desktop-app/tasks.md:3:Suite: `PATH=$HOME/.elan/bin:$PWD/.venv-nagini/bin:$PATH JAVA_HOME=/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home REQUIRE_LEAN_MODEL=1 REQUIRE_NAGINI=1 python3 -m unittest`.
+openspec/changes/desktop-app/tasks.md:21:5. `app.py`; build venv `.venv-build` with PyInstaller; build; smoke-run the
+openspec/changes/lean-engine/rulings.md:5:| LE-1 | 2026-12-06 | "Yes, run Lean itself" (on: the script hands balances to a compiled Lean program built from `formal/QboSoleClose.lean` and posts what it returns; `closing_rule.py`, the hand-copied asserts and Nagini go away) |
+openspec/changes/lean-refactor/proposal.md:24:* Inspect the corresponding Python implementation and Nagini specifications.
+openspec/changes/lean-refactor/proposal.md:130:The independent specification and its uniqueness guarantee are essential because the Python implementation is verified separately against corresponding Nagini contracts.
+openspec/changes/lean-refactor/proposal.md:162:Do not change the Python accounting algorithm or Nagini contracts merely to accommodate a simpler Lean proof.
+openspec/changes/lean-refactor/proposal.md:207:* Preserve compatibility with the existing Python and Nagini verification architecture.
+openspec/changes/lean-refactor/report.md:5:**Final state, 2026-12-01 (what is on main):** this report describes the executor's first version (398 lines). After review: `AcceptSpec` and S1–S3 went back to the biconditional form (the brief's step 8 escape clause; the rewrite had made S3 31 lines and put `Classical.choice` into S2); comments that repeated a theorem's docstring were cut to requirement tags; R13 is one case split; R13/R14 keep their original labels. Result: 347 lines, 181 non-comment (original 333 / 192). All 17 theorem statements are identical to f3ffb8c. R3, R7′ and R8 now inherit `Classical.choice` from R13/R14, which already used it. `closing_rule_spec` in closing_rule.py now restates the new `Spec` and `Posting` one Assert per Lean condition, plus four encoding Asserts; Nagini verifies it, and 17 wrong versions of `plan_cents` each fail it, including one that only the R6 Assert catches.
+openspec/changes/lean-refactor/report.md:7:Nothing is committed or pushed. No Python file, Nagini contract, toolchain or Pacioli pin was touched.
+openspec/changes/lean-refactor/report.md:97:- **Python:** `REQUIRE_NAGINI=1 python3 -m unittest test_qbo_sole_close` with the given JAVA_HOME/PATH gives "Ran 62 tests … OK", including Nagini verification. I ran it only after the Lean edits. `git status` shows only `formal/` and `openspec/` paths changed, so the result equals the pre-change one by construction.
+openspec/changes/lean-refactor/report.md:132:- **The new `Spec` is not a transcription of Python `closing_rule_spec`.**
+openspec/changes/lean-refactor/report.md:133:  - It states R5, which the old `Spec` and the Nagini asserts lack.
+openspec/changes/lean-refactor/report.md:134:  - It derives R6's second half, which `closing_rule.py:54` still asserts.
+openspec/changes/lean-refactor/report.md:135:  - Nagini stays sound because `spec_equivalent` ties the old and new `Spec`.
+openspec/changes/lean-refactor/report.md:136:  - The `closing_rule.py` docstring ("each Assert is one part of the Lean `Spec`") and `README.md:137` ("gathers R3, R4, R6, R7′, R8 and R9") are now loosely worded. I changed neither.
+openspec/changes/nagini-verification/design.md:6:3. Nagini: for all integers, `plan_cents(re, draw, cap)` satisfies the
+openspec/changes/nagini-verification/design.md:7:   `Assert`s in `closing_rule_spec`, which transcribe `Spec` under the outcome
+openspec/changes/nagini-verification/design.md:9:So `plan_cents` computes `plan` on every input. The one hand-made link is the
+openspec/changes/nagini-verification/design.md:21:line runs at runtime, where Nagini's `Result()` returns `None`, and raises
+openspec/changes/nagini-verification/design.md:23:contract lines; `closing_rule_spec` is never called at runtime.
+openspec/changes/nagini-verification/design.md:26:Nagini rejects a guarded import with local fallbacks (mypy `no-redef`), and a
+openspec/changes/nagini-verification/design.md:27:fallback module is translated as ordinary code. So `closing_rule.py` imports
+openspec/changes/nagini-verification/design.md:28:`nagini_contracts.contracts` plainly, and `qbo_sole_close.py` registers a
+openspec/changes/nagini-verification/design.md:30:`Pure` is a no-op decorator (`nagini_contracts/contracts.py`, `def Pure`).
+openspec/changes/nagini-verification/design.md:38:`closing_rule.py` transcribes it as the `Assert`s in `closing_rule_spec`. -/
+openspec/changes/nagini-verification/design.md:58:## `closing_rule.py` (new)
+openspec/changes/nagini-verification/design.md:60:"""The closing rule over whole cents, verified with Nagini.
+openspec/changes/nagini-verification/design.md:62:Formal model: formal/QboSoleClose.lean. `closing_rule_spec` restates the Lean
+openspec/changes/nagini-verification/design.md:64:exactly when it is the one `plan` gives. Nagini proves `plan_cents` meets it
+openspec/changes/nagini-verification/design.md:65:for every integer input:  nagini closing_rule.py
+openspec/changes/nagini-verification/design.md:74:from nagini_contracts.contracts import Assert, Implies, Pure
+openspec/changes/nagini-verification/design.md:83:def plan_cents(re: int, draw: int, cap: int) -> Tuple[int, int, int]:
+openspec/changes/nagini-verification/design.md:93:def closing_rule_spec(re: int, draw: int, cap: int) -> None:
+openspec/changes/nagini-verification/design.md:94:    """Checked by Nagini only; never called. One Assert per conjunct of `Spec`."""
+openspec/changes/nagini-verification/design.md:95:    o = plan_cents(re, draw, cap)
+openspec/changes/nagini-verification/design.md:115:    import nagini_contracts.contracts  # noqa: F401  (installed only where Nagini runs)
+openspec/changes/nagini-verification/design.md:117:    # closing_rule.py imports Nagini's contract names, which do nothing at run
+openspec/changes/nagini-verification/design.md:120:    _contracts = types.ModuleType("nagini_contracts.contracts")
+openspec/changes/nagini-verification/design.md:123:    sys.modules["nagini_contracts"] = types.ModuleType("nagini_contracts")
+openspec/changes/nagini-verification/design.md:124:    sys.modules["nagini_contracts.contracts"] = _contracts
+openspec/changes/nagini-verification/design.md:125:from closing_rule import INSUFFICIENT, NOTHING, RECLASSIFY, plan_cents
+openspec/changes/nagini-verification/design.md:131:    re_ = to_cents(retained_earnings)
+openspec/changes/nagini-verification/design.md:132:    owners = to_cents(owners_draw)
+openspec/changes/nagini-verification/design.md:133:    capital = to_cents(paid_in_capital)
+openspec/changes/nagini-verification/design.md:134:    kind, a, b = plan_cents(cents(re_), cents(owners), cents(capital))
+openspec/changes/nagini-verification/design.md:152:with `cents(d) = int(d * 100)` (exact: `to_cents` already refused sub-cent
+openspec/changes/nagini-verification/proposal.md:1:# Verify the Python closing rule with Nagini, from the Lean theorems
+openspec/changes/nagini-verification/proposal.md:7:use them to verify the Python through Nagini.
+openspec/changes/nagini-verification/proposal.md:15:- Python: new module `closing_rule.py` with a Nagini `@Pure` function
+openspec/changes/nagini-verification/proposal.md:16:  `plan_cents(re, draw, cap)` over whole cents, and a function
+openspec/changes/nagini-verification/proposal.md:17:  `closing_rule_spec` whose `Assert`s transcribe `Spec`. Nagini verifies them
+openspec/changes/nagini-verification/proposal.md:20:  calls `plan_cents`, and builds the entry lines.
+openspec/changes/nagini-verification/proposal.md:21:- `qbo_sole_close.py` stays standard-library only: when `nagini_contracts` is
+openspec/changes/nagini-verification/proposal.md:23:  `closing_rule`.
+openspec/changes/nagini-verification/proposal.md:26:- Tests: one test runs Nagini on `closing_rule.py` (skips when Nagini is
+openspec/changes/nagini-verification/proposal.md:27:  absent, fails when `REQUIRE_NAGINI` is set).
+openspec/changes/nagini-verification/proposal.md:28:- CI: install Java 21 and Nagini 1.3.1; run the tests with `REQUIRE_NAGINI=1`.
+openspec/changes/nagini-verification/proposal.md:33:`formal/cases.jsonl` (deleted), `formal/lakefile.toml`, `closing_rule.py`
+openspec/changes/nagini-verification/proposal.md:41:grid with the Nagini proof; those changes' files stay as their record.
+openspec/changes/nagini-verification/proposal.md:45:Nagini. Verifying `to_cents`, the line builder or anything touching
+openspec/changes/nagini-verification/tasks.md:3:Lean: `~/.elan/bin/lake build` in `formal/`. Nagini:
+openspec/changes/nagini-verification/tasks.md:4:`JAVA_HOME=/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home .venv-nagini/bin/nagini closing_rule.py`.
+openspec/changes/nagini-verification/tasks.md:5:Tests: `PATH=$HOME/.elan/bin:.venv-nagini/bin:$PATH REQUIRE_LEAN_MODEL=1 REQUIRE_NAGINI=1 python3 -m unittest`
+openspec/changes/nagini-verification/tasks.md:6:(with JAVA_HOME as above).
+openspec/changes/nagini-verification/tasks.md:12:2. `closing_rule.py` exactly as in design.md.
+openspec/changes/nagini-verification/tasks.md:13:   Check: Nagini prints `Verification successful`.
+openspec/changes/nagini-verification/tasks.md:14:   Reds (restore after each; Nagini must fail on the named Assert):
+openspec/changes/nagini-verification/tasks.md:20:   design.md; module docstring's rule section points to closing_rule.py.
+openspec/changes/nagini-verification/tasks.md:22:   print(hasattr(sys.modules['nagini_contracts.contracts'], '__file__'))"`
+openspec/changes/nagini-verification/tasks.md:24:   `.venv-nagini/bin/python` (real package). Not `-I`: isolated mode drops the
+openspec/changes/nagini-verification/tasks.md:25:   script's folder from the import path, so `closing_rule` would not be found.
+openspec/changes/nagini-verification/tasks.md:29:   closing-rule section in `qbo_sole_close.py` names `closing_rule.py`.
+openspec/changes/nagini-verification/tasks.md:30:5. Tests: `PlanClosingEntryTests` comment says Nagini proves the rule and these
+openspec/changes/nagini-verification/tasks.md:38:   - `test_runs_without_nagini`: a subprocess sets
+openspec/changes/nagini-verification/tasks.md:39:     `sys.modules["nagini_contracts"] = None` (import then fails), imports
+openspec/changes/nagini-verification/tasks.md:42:   - `test_closing_rule_verifies_with_nagini`: runs `nagini closing_rule.py`
+openspec/changes/nagini-verification/tasks.md:43:     (from PATH or `.venv-nagini/bin`), asserts `Verification successful` in
+openspec/changes/nagini-verification/tasks.md:44:     stdout; skips when absent unless `REQUIRE_NAGINI` is set, then fails.
+openspec/changes/nagini-verification/tasks.md:45:   Check: full suite passes. Red: break `plan_cents` as in 2A; the Nagini test
+openspec/changes/nagini-verification/tasks.md:48:   3.13, `actions/setup-java` temurin 21, `pip install nagini==1.3.1`; Python
+openspec/changes/nagini-verification/tasks.md:49:   tests get `REQUIRE_NAGINI: "1"`. The comment above the Python tests step no
+openspec/changes/nagini-verification/tasks.md:50:   longer mentions the 1,000 cases. `.gitignore`: add `.venv-nagini/`.
+openspec/changes/nagini-verification/tasks.md:53:   chain (R13, R14, Nagini) and drop the closing-rule grid.
+openspec/changes/nagini-verification/tasks.md:58:8. After tasks 1–7 are delivered (owner, 2026-11-29): add `environment.yml`
+openspec/changes/nagini-verification/tasks.md:59:   for the verification tools (Python, OpenJDK, Nagini with jpype1 and
+openspec/changes/nagini-verification/tasks.md:61:   with (`.venv-nagini/bin/pip freeze`, `java -version`). README additions:
+openspec/changes/nagini-verification/tasks.md:65:     need no API key, since Lean and Nagini run offline;
+openspec/changes/nagini-verification/tasks.md:68:   - create and activate the environment from `environment.yml`; Lean stays a
+openspec/changes/nagini-verification/tasks.md:71:   Check: a fresh `conda env create -f environment.yml` and Nagini run on
+openspec/changes/nagini-verification/tasks.md:72:   `closing_rule.py` prints `Verification successful`, if conda is installed;
+openspec/changes/verify-lines-and-cents/proposal.md:7:   outside the file Nagini checks. They could move into `closing_rule.py` with asserts
+openspec/changes/verify-lines-and-cents/proposal.md:11:   (`to_cents` and `cents` in `qbo_sole_close.py`) to use whole-number arithmetic instead of
+openspec/changes/verify-lines-and-cents/proposal.md:12:   Python's `Decimal`. It would probably still sit outside Nagini, because Nagini's support
+openspec/changes/verify-lines-and-cents/proposal.md:17:1. `closing_rule.py` builds the lines for each outcome as plain integers (account, debit or
+openspec/changes/verify-lines-and-cents/proposal.md:18:   credit, cents), and Nagini proves, for every input: debits equal credits; the lines are
+openspec/changes/verify-lines-and-cents/proposal.md:22:   nowhere else. Nagini rejects deliberately wrong line builders.
+openspec/changes/verify-lines-and-cents/proposal.md:25:   Nagini can verify it is measured and reported, not assumed.
+openspec/changes/verify-lines-and-cents/proposal.md:27:   All tests pass, including `REQUIRE_NAGINI=1`.
+openspec/changes/verify-lines-and-cents/proposal.md:31:- Item 1 is done: Nagini proves the lines; a fresh-context review found no wrong line that
+openspec/changes/verify-lines-and-cents/proposal.md:33:- Item 2 stopped at a conflict, with no code written. Nagini cannot read text (indexing,
+openspec/changes/verify-lines-and-cents/proposal.md:36:  `to_cents`: `balance()` and `close_summary` read the report text. It awaits the owner's
+openspec/changes/verify-lines-and-cents/proposal.md:56:- No change to `closing_rule.py`, the Lean model, or what any entry posts.
+openspec/changes/verify-lines-and-cents/rulings.md:5:| VC-1 | 2026-12-01 | "yes, send subagents for this" (on: verify the journal lines with Nagini; rewrite the amount conversion in whole-number arithmetic) |
+openspec/changes/verify-lines-and-cents/rulings.md:7:| VC-3 | 2026-12-06 | "why can't we get this to work as whole cents with Nagini and Python?" (read as: carry whole cents throughout; folded into proposal "Item 2, as ruled") |
+qbo_sole_close.py:25:never rounded or guessed. The rule itself is plan_cents in
+qbo_sole_close.py:26:closing_rule.py, which Nagini proves matches the Lean model in formal/.
+qbo_sole_close.py:58:    import nagini_contracts.contracts  # noqa: F401  (installed only where Nagini runs)
+qbo_sole_close.py:60:    # closing_rule.py imports Nagini's contract names, which do nothing at run
+qbo_sole_close.py:63:    _contracts = types.ModuleType("nagini_contracts.contracts")
+qbo_sole_close.py:67:    sys.modules["nagini_contracts"] = types.ModuleType("nagini_contracts")
+qbo_sole_close.py:68:    sys.modules["nagini_contracts.contracts"] = _contracts
+qbo_sole_close.py:69:from closing_rule import (CREDIT, INSUFFICIENT, NOTHING, OWNERS_DRAW_ACCT, PAID_IN_CAPITAL_ACCT,
+qbo_sole_close.py:70:                          RETAINED_EARNINGS_ACCT, accept_code, entry_count, entry_line, plan_cents)
+qbo_sole_close.py:77:    (PyInstaller sets sys.frozen), in the user's Application Support folder."""
+qbo_sole_close.py:105:# The rule itself is `plan_cents` in closing_rule.py, over whole cents. Nagini proves it
+qbo_sole_close.py:132:AMOUNT_TEXT = re.compile(r"(-?)([0-9]+)(?:\.([0-9]{1,2}))?")
+qbo_sole_close.py:136:def to_cents(amount):
+qbo_sole_close.py:144:    m = AMOUNT_TEXT.fullmatch(amount)
+qbo_sole_close.py:169:    kind = plan_cents(re_cents, draw_cents, cap_cents)[0]
+qbo_sole_close.py:179:            for account, side, amount in (entry_line(re_cents, draw_cents, cap_cents, i)
+qbo_sole_close.py:180:                                          for i in range(entry_count(re_cents, draw_cents, cap_cents)))]
+qbo_sole_close.py:376:            return to_cents(amount)
+qbo_sole_close.py:418:    """Verdict on a setup-page selection: `accept_code` in closing_rule.py, which Nagini
+qbo_sole_close.py:424:    return ACCEPT_VERDICTS[accept_code(draw_id, capital_id, list(equity_ids), re_id,
+qbo_sole_close.py:817:    net_income = sum(to_cents(a) for n, i, a in books.rows if i is None and n == "Net Income")
+test_qbo_sole_close.py:18:                            balance, dollars, plan_closing_entry, report_rows, to_cents)
+test_qbo_sole_close.py:36:    # Nagini proves the rule and its journal lines (plan_cents, entry_line in
+test_qbo_sole_close.py:37:    # closing_rule.py) for every input in cents. These tests cover the edge Nagini does
+test_qbo_sole_close.py:59:    def test_runs_without_nagini(self):
+test_qbo_sole_close.py:60:        # The user's Mac has no Nagini: the script must fall back to its stand-in.
+test_qbo_sole_close.py:61:        code = ("import sys; sys.modules['nagini_contracts'] = None\n"
+test_qbo_sole_close.py:63:                "assert not hasattr(sys.modules['nagini_contracts.contracts'], '__file__')\n"
+test_qbo_sole_close.py:65:                "q.plan_closing_entry(q.to_cents('20000.00'), q.to_cents('-30000.00'), q.to_cents('10000.00'))])")
+test_qbo_sole_close.py:88:                to_cents(text)
+test_qbo_sole_close.py:119:                self.assertEqual(to_cents(text), cents)
+test_qbo_sole_close.py:120:                self.assertIs(type(to_cents(text)), int)
+test_qbo_sole_close.py:127:                    to_cents(text)
+test_qbo_sole_close.py:141:            self.assertEqual(to_cents(dollars(cents)), cents)
+test_qbo_sole_close.py:798:    """Nagini proves accept_code; this checks the names the page maps its codes to."""
+test_qbo_sole_close.py:814:    """Nagini proves closing_rule.py meets the Lean specifications `Spec` and `AcceptSpec`."""
+test_qbo_sole_close.py:816:    def test_closing_rule_verifies_with_nagini(self):
+test_qbo_sole_close.py:817:        nagini = shutil.which("nagini") or shutil.which("nagini", path=str(HERE / ".venv-nagini" / "bin"))
+test_qbo_sole_close.py:818:        if nagini is None:
+test_qbo_sole_close.py:819:            if os.environ.get("REQUIRE_NAGINI"):
+test_qbo_sole_close.py:820:                self.fail("Nagini not installed, but REQUIRE_NAGINI is set")
+test_qbo_sole_close.py:821:            self.skipTest("Nagini not installed; cannot confirm closing_rule.py is verified")
+test_qbo_sole_close.py:822:        result = subprocess.run([nagini, "closing_rule.py"], cwd=HERE, capture_output=True, text=True)
+test_qbo_sole_close.py:823:        # Nagini exits 0 even when verification fails, so read its verdict. No verdict at
+test_qbo_sole_close.py:824:        # all means Nagini could not run (for example, no Java): skip unless required.
+test_qbo_sole_close.py:825:        if "Verification" not in result.stdout and not os.environ.get("REQUIRE_NAGINI"):
+test_qbo_sole_close.py:826:            self.skipTest("Nagini could not run: " + (result.stderr.strip().splitlines() or ["?"])[-1])
