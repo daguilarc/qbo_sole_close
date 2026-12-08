@@ -59,9 +59,6 @@ them. The README tells you to do the same for `config.json` when you create it.
   including QuickBooks' error details and Intuit's transaction ID. The script creates
   it, readable only by you, on the first error.
 
-If `config.json` holds keys, or a `tokens.json` file holds a connection, the script moves
-them into the Keychain and removes them from the file.
-
 The setup page runs on your own computer. Nothing it shows leaves your machine
 except the requests to Intuit described above.
 

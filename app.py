@@ -45,9 +45,6 @@ def main():
     if getattr(sys, "frozen", False):
         os.chmod(q.DATA_DIR, 0o700)   # the app's own folder: only you can open it
     cfg, _ = q.setup_config()
-    told = q.migrate_secrets()   # keys or a connection an older version left in a file
-    if told:
-        alert("\n".join(told))
     if not q.has_keys(cfg):   # first launch: ask for the keys in a native dialog
         told = q.enter_keys(cfg)
         cfg, _ = q.setup_config()   # the dialog may have chosen production and its redirect address

@@ -73,7 +73,6 @@ def data_dir():
 
 DATA_DIR = data_dir()
 CONFIG_PATH = DATA_DIR / "config.json"
-TOKENS_PATH = DATA_DIR / "tokens.json"   # only read to move an old connection into the Keychain
 LOG_PATH = DATA_DIR / "qbo_sole_close.log"
 DEFAULT_REDIRECT = "http://localhost:8080/callback"
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
@@ -430,81 +429,6 @@ def ask_and_save_keys(cfg, ask, choose):
         qbo_keychain.write(svc, name, new[name])
     qbo_keychain.delete(svc, TOKEN_ACCOUNT)   # a connection made with other keys must not reach this app's company
     return f"Keys saved in your Mac's Keychain ({env}). Connect to QuickBooks next."
-
-
-def migrate_secrets():
-    """Move keys left in config.json and a connection left in tokens.json into the Keychain,
-    once, and take them out of the files (the rest of config.json stays). Returns what to tell
-    the user. Nothing leaves a file until the Keychain is read back holding the same value; a
-    value the Keychain already holds with a different content is left alone in its file."""
-    said = []
-    cfg, why = None, ""
-    if not CONFIG_PATH.exists():
-        why = "config.json is missing"
-    else:
-        try:
-            cfg = json.loads(CONFIG_PATH.read_text())
-        except (json.JSONDecodeError, OSError) as e:
-            why = f"config.json could not be read ({e})"
-        else:
-            if not isinstance(cfg, dict) or cfg.get("environment") not in API_BASE:
-                why = 'config.json does not name an environment ("sandbox" or "production")'
-    if why:
-        # a connection is certainly in an existing tokens.json; keys may be in a config.json that cannot be read
-        keys_may_remain = CONFIG_PATH.exists() and (not isinstance(cfg, dict) or any(cfg.get(n) for n in KEY_ACCOUNTS))
-        if TOKENS_PATH.exists() or keys_may_remain:
-            said.append(f"{why}, so keys or a QuickBooks connection left in your files were not moved into the "
-                        'Keychain. Make config.json valid JSON with "environment" set to "sandbox" or '
-                        '"production" (config.example.json shows the format); the next run moves them.')
-        return said
-    svc = keychain_service(cfg["environment"])
-
-    def move(account, value, source):
-        """True once the Keychain holds `value`. A value it cannot take stays in its file, with a message."""
-        problem = qbo_keychain.value_problem(svc, account, value)
-        try:
-            held = qbo_keychain.read(svc, account)
-            if held is None and not problem:
-                qbo_keychain.write(svc, account, value)
-                held = qbo_keychain.read(svc, account)
-        except qbo_keychain.KeychainError as e:
-            said.append(f"Left the {account} in {source} where it is: {e}")
-            return False
-        if held is None and problem:
-            said.append(f"Left the {account} in {source} where it is: {problem}")
-            return False
-        if held != value:
-            said.append(f"{source} has a different {account} than the Keychain item {svc}; "
-                        f"left it in the file. Remove it from {source} yourself once you know which to keep.")
-            return False
-        return True
-
-    scrubbed = False
-    for name in KEY_ACCOUNTS:
-        value = cfg.get(name)
-        if value is None:
-            continue
-        if not value or str(value).startswith("PASTE-"):   # the example file's placeholder
-            del cfg[name]
-            scrubbed = True
-        elif move(name, str(value), "config.json"):
-            del cfg[name]
-            scrubbed = True
-            said.append(f"Moved {name} from config.json into your Mac's Keychain ({svc}).")
-    if scrubbed:
-        write_private(CONFIG_PATH, cfg)
-    if TOKENS_PATH.exists():
-        try:
-            saved = json.dumps(json.loads(TOKENS_PATH.read_text()), sort_keys=True, separators=(",", ":"))
-        except (json.JSONDecodeError, OSError):
-            said.append("tokens.json could not be read, so it was left where it is.")
-        else:
-            if move(TOKEN_ACCOUNT, saved, "tokens.json"):
-                TOKENS_PATH.resolve().unlink()
-                if TOKENS_PATH.is_symlink():
-                    TOKENS_PATH.unlink()
-                said.append(f"Moved your QuickBooks connection from tokens.json into your Mac's Keychain ({svc}).")
-    return said
 
 
 def setup_config():
@@ -1202,9 +1126,6 @@ def run_command():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["setup", "connect", "accounts", "dry-run", "close", "refresh", "dump-report"])
     cmd = ap.parse_args().command
-    for line in migrate_secrets():
-        print(line)
-
     if cmd in ("setup", "connect", "accounts"):
         setup(*setup_config())
         return

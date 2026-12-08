@@ -537,7 +537,7 @@ class SetupPageTests(unittest.TestCase):
         self.keychain.put("sandbox", "client_id", "id")
         self.keychain.put("sandbox", "client_secret", "s3cret-value")
         self.log = self.dir / "qbo_sole_close.log"
-        for name, value in (("CONFIG_PATH", self.config), ("TOKENS_PATH", self.tokens), ("LOG_PATH", self.log)):
+        for name, value in (("CONFIG_PATH", self.config), ("LOG_PATH", self.log)):
             patcher = mock.patch.object(q, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1080,8 +1080,7 @@ class KeychainStorageTests(unittest.TestCase):
         self.q, self.mock = q, mock
         self.dir = temp_dir(self)
         self.keychain = FakeKeychain(self)
-        for name, value in (("CONFIG_PATH", self.dir / "config.json"), ("TOKENS_PATH", self.dir / "tokens.json"),
-                            ("LOG_PATH", self.dir / "log")):
+        for name, value in (("CONFIG_PATH", self.dir / "config.json"), ("LOG_PATH", self.dir / "log")):
             patcher = mock.patch.object(q, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1352,159 +1351,6 @@ class EnterKeysTests(unittest.TestCase):
         with mock.patch.object(self.q.subprocess, "run", side_effect=FileNotFoundError), \
              self.assertRaises(self.q.qbo_keychain.KeychainError):
             self.q.ask("p")
-
-
-class MigrationTests(unittest.TestCase):
-    """Keys left in config.json and a connection left in tokens.json move into the Keychain once."""
-    KEYS = {"client_id": "OLD-ID", "client_secret": "OLD-SECRET-77"}
-    TOKENS = {"realm_id": "9", "access_token": "OLD-ACCESS", "refresh_token": "OLD-REFRESH", "access_expires_at": 5}
-    REST = {"environment": "sandbox", "redirect_uri": "http://localhost:8080/callback",
-            "owners_draw_account_id": "2", "paid_in_capital_account_id": "3"}
-
-    def setUp(self):
-        from unittest import mock
-        import qbo_sole_close as q
-        self.q, self.mock = q, mock
-        self.dir = temp_dir(self)
-        self.config, self.tokens = self.dir / "config.json", self.dir / "tokens.json"
-        for name, value in (("CONFIG_PATH", self.config), ("TOKENS_PATH", self.tokens)):
-            patcher = mock.patch.object(q, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.keychain = FakeKeychain(self)
-        self.config.write_text(json.dumps({**self.REST, **self.KEYS}))
-        self.tokens.write_text(json.dumps(self.TOKENS))
-
-    def test_keys_and_connection_move_and_the_files_keep_only_the_rest(self):
-        import stat
-        said = self.q.migrate_secrets()
-        self.assertEqual((self.keychain.get("sandbox", "client_id"), self.keychain.get("sandbox", "client_secret")),
-                         ("OLD-ID", "OLD-SECRET-77"))
-        self.assertEqual(json.loads(self.keychain.get("sandbox", "tokens")), self.TOKENS)
-        self.assertEqual(json.loads(self.config.read_text()), self.REST)
-        self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), 0o600)
-        self.assertFalse(self.tokens.exists())
-        self.assertEqual(len(said), 3)
-        for line in said:
-            for secret in ("OLD-ID", "OLD-SECRET-77", "OLD-ACCESS", "OLD-REFRESH"):
-                self.assertNotIn(secret, line)
-        self.assertFalse(any(secret in part for argv in self.keychain.argv() for part in argv
-                             for secret in ("OLD-SECRET-77", "OLD-ACCESS", "OLD-REFRESH")))
-
-    def test_a_second_run_changes_and_says_nothing(self):
-        self.q.migrate_secrets()
-        before = (self.config.read_bytes(), self.keychain.items(), len(self.keychain.argv()))
-        self.assertEqual(self.q.migrate_secrets(), [])
-        self.assertEqual((self.config.read_bytes(), self.keychain.items()), before[:2])
-
-    def test_the_connection_goes_to_the_environment_in_config_json(self):
-        self.config.write_text(json.dumps({**self.REST, **self.KEYS, "environment": "production"}))
-        self.q.migrate_secrets()
-        self.assertEqual(self.keychain.get("production", "client_secret"), "OLD-SECRET-77")
-        self.assertIsNotNone(self.keychain.get("production", "tokens"))
-        self.assertEqual([k for k in self.keychain.items() if "sandbox" in k], [])
-
-    def test_linked_files_are_cleaned_through_the_link(self):
-        (self.dir / "sandbox").mkdir()
-        for name in ("config.json", "tokens.json"):
-            (self.dir / "sandbox" / name).write_text((self.dir / name).read_text())
-            (self.dir / name).unlink()
-            (self.dir / name).symlink_to(f"sandbox/{name}")
-        self.q.migrate_secrets()
-        self.assertTrue(self.config.is_symlink())
-        self.assertEqual(json.loads((self.dir / "sandbox" / "config.json").read_text()), self.REST)
-        self.assertFalse((self.dir / "sandbox" / "tokens.json").exists())
-        self.assertFalse(self.tokens.is_symlink())
-
-    def test_example_placeholders_are_dropped_not_stored(self):
-        self.tokens.unlink()
-        self.config.write_text(json.dumps({**self.REST, "client_id": "PASTE-DEVELOPMENT-CLIENT-ID",
-                                           "client_secret": "PASTE-DEVELOPMENT-CLIENT-SECRET"}))
-        self.assertEqual(self.q.migrate_secrets(), [])
-        self.assertEqual(json.loads(self.config.read_text()), self.REST)
-        self.assertEqual(self.keychain.items(), {})
-
-    def test_a_different_value_already_in_the_keychain_is_kept_and_the_file_field_stays(self):
-        self.keychain.put("sandbox", "client_secret", "NEWER-IN-KEYCHAIN")
-        self.keychain.put("sandbox", "tokens", '{"realm_id":"1"}')
-        said = self.q.migrate_secrets()
-        self.assertEqual(self.keychain.get("sandbox", "client_secret"), "NEWER-IN-KEYCHAIN")
-        self.assertEqual(self.keychain.get("sandbox", "tokens"), '{"realm_id":"1"}')
-        self.assertEqual(self.keychain.get("sandbox", "client_id"), "OLD-ID")
-        self.assertEqual(json.loads(self.config.read_text()), {**self.REST, "client_secret": "OLD-SECRET-77"})
-        self.assertTrue(self.tokens.exists())
-        self.assertEqual(len([l for l in said if "different" in l]), 2)
-
-    def test_a_keychain_that_cannot_be_used_is_reported_and_leaves_every_file_alone_without_raising(self):
-        before = (self.config.read_bytes(), self.tokens.read_bytes())
-        with self.mock.patch.dict(self.q.qbo_keychain.__dict__, {"SECURITY": "/nonexistent/security"}):
-            said = self.q.migrate_secrets()
-        self.assertEqual((self.config.read_bytes(), self.tokens.read_bytes()), before)
-        self.assertEqual(len(said), 3)
-        for account, source in (("client_id", "config.json"), ("client_secret", "config.json"), ("tokens", "tokens.json")):
-            self.assertEqual(len([l for l in said if account in l and source in l and "not available" in l]), 1)
-        for line in said:
-            for secret in ("OLD-ID", "OLD-SECRET-77", "OLD-ACCESS", "OLD-REFRESH"):
-                self.assertNotIn(secret, line)
-
-    def test_a_key_the_keychain_would_alter_stays_in_the_file_with_a_message_and_the_rest_moves(self):
-        self.config.write_text(json.dumps({**self.REST, "client_id": "OLD-ID", "client_secret": "caf\u00e9-secret"}))
-        said = self.q.migrate_secrets()
-        self.assertEqual(json.loads(self.config.read_text()), {**self.REST, "client_secret": "caf\u00e9-secret"})
-        self.assertEqual(self.keychain.get("sandbox", "client_id"), "OLD-ID")
-        self.assertIsNone(self.keychain.get("sandbox", "client_secret"))
-        self.assertEqual(len([l for l in said if "client_secret" in l and "plain letters" in l]), 1)
-        self.assertFalse(any("caf" in l for l in said))
-        self.assertFalse(self.tokens.exists())   # the connection still moved
-
-    def test_files_with_secrets_that_cannot_be_matched_to_an_environment_are_reported(self):
-        for label, write in (("missing", lambda: self.config.unlink()),
-                             ("unreadable", lambda: self.config.write_text("{oops")),
-                             ("no environment", lambda: self.config.write_text(json.dumps({"client_id": "i", "client_secret": "s"}))),
-                             ("bad environment", lambda: self.config.write_text(json.dumps({"environment": "staging", **self.KEYS}))),
-                             ("not an object", lambda: self.config.write_text("[1]"))):
-            with self.subTest(label=label):
-                self.tokens.write_text(json.dumps(self.TOKENS))
-                write()
-                before = (self.config.read_bytes() if self.config.exists() else None, self.tokens.read_bytes())
-                said = self.q.migrate_secrets()
-                self.assertEqual(len(said), 1)
-                self.assertIn("config.json", said[0])
-                self.assertIn('"environment"', said[0])
-                self.assertEqual((self.config.read_bytes() if self.config.exists() else None, self.tokens.read_bytes()), before)
-                self.assertEqual(self.keychain.items(), {})
-                self.config.write_text(json.dumps({**self.REST, **self.KEYS}))
-
-    def test_a_config_that_cannot_be_matched_says_nothing_when_no_secret_is_left_in_the_files(self):
-        self.tokens.unlink()
-        for text in (None, json.dumps({"owners_draw_account_id": "2"}), json.dumps({"environment": "staging"})):
-            with self.subTest(text=text):
-                self.config.unlink() if text is None else self.config.write_text(text)
-                self.assertEqual(self.q.migrate_secrets(), [])
-
-    def test_unreadable_or_unrelated_files_are_left_alone(self):
-        self.tokens.write_text("{oops")
-        said = self.q.migrate_secrets()
-        self.assertTrue(self.tokens.exists())
-        self.assertEqual(self.keychain.get("sandbox", "tokens"), None)
-        self.assertEqual(len([l for l in said if "tokens.json could not be read" in l]), 1)
-        self.tokens.unlink()
-        self.config.write_text("{oops")
-        self.assertEqual(len(self.q.migrate_secrets()), 1)   # keys may be in a config that cannot be read
-        self.config.unlink()
-        self.assertEqual(self.q.migrate_secrets(), [])
-
-    def test_every_command_migrates_before_it_starts(self):
-        import contextlib, io
-        for command in ("dry-run", "setup"):
-            with self.subTest(command=command), self.mock.patch.object(self.q.sys, "argv", ["x", command]), \
-                 self.mock.patch.object(self.q, "setup"), self.mock.patch.object(self.q, "QBO", side_effect=SystemExit(0)):
-                self.config.write_text(json.dumps({**self.REST, **self.KEYS}))
-                out = io.StringIO()
-                with contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
-                    self.q.run_command()
-                self.assertEqual(json.loads(self.config.read_text()), self.REST)
-                self.assertIn("Moved client_secret", out.getvalue())
 
 
 class AcceptVerdictNamesTests(unittest.TestCase):

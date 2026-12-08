@@ -362,9 +362,6 @@ on your own Mac. Intuit only allows addresses you've registered.
    That command prints an error if no connection is saved yet; ignore it.
 
 Your keys are now Keychain items, not file contents. See [Seeing and removing your keys in the Keychain](#seeing-and-removing-your-keys-in-the-keychain) for how to look at them or delete them.
-If an older `config.json` still holds `client_id` and `client_secret`, or a `tokens.json` file
-holds a connection, the next command you run moves them into the Keychain and removes them
-from the file, and says so.
 
 ### Step 3. Connect and choose your accounts (once)
 
