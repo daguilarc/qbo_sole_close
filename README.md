@@ -6,7 +6,8 @@ QuickBooks Online. This is the most basic adjusting entry a sole proprietor need
 The script does not decide the entry itself. It reads the Balance Sheet from QuickBooks and
 hands the amounts to a small program, `qbo_rule`, which holds the closing rule and returns
 the entry. The rule is written in Lean, a programming language that also checks mathematical
-proofs, and the program runs the same Lean code the proofs are about. The script then posts
+proofs. `qbo_rule` is compiled from `formal/QboRule.lean`, and the theorems in
+`formal/QboSoleClose.lean` are proved about the functions in that file. The script then posts
 what the program returned. [Why bother with proofs?](#why-bother-with-proofs) says what the
 proofs cover and what they do not.
 
@@ -87,8 +88,10 @@ setup page shows the same link at the bottom.
 
 ## The script's lifecycle, beginning to end
 
-1. **Read.** It reads the Balance Sheet as of the last day of the fiscal year. That report
-   shows the year's net income on its own line; the script adds it to Retained Earnings.
+1. **Read.** It reads the Balance Sheet dated the last day of the year being closed. On that
+   report, QuickBooks still shows the year's net income on its own line; it moves it into
+   Retained Earnings on the first day of the new year. The program adds the two, so the draw
+   is closed against Retained Earnings as it stands on that first day.
 2. **Decide.** It applies the rule in the table above to three balances: Owner's Draw,
    Retained Earnings, and Paid-In Capital. The rule picks one entry, or none.
 3. **Post once.** It posts that entry, dated the first day of the new fiscal year and
@@ -152,40 +155,40 @@ guarantees above, which theorems R1, R2, R11 and R12 apply to this tool's two ki
 entry. The other theorems are this repository's own and are about the amounts the rule
 picks; Lean proves them by arithmetic on the three year-end balances. In order:
 
-1. **R1.** Every closing entry balances: debits equal credits.
-2. **R2.** The closing entry moves amounts only between equity accounts, so total equity
-   doesn't change.
-3. **R3.** The close credits Owner's Draw with the full draw, so Owner's Draw ends at zero.
-4. **R4.** The close takes a positive amount from Retained Earnings and never takes it
-   below zero.
-5. **R5.** When the close takes from Paid-In Capital, it never takes it below zero.
-6. **R6.** The close takes from Paid-In Capital only after it has used all of Retained
-   Earnings. If any Retained Earnings is left over, Paid-In Capital is untouched.
-7. **R7′.** The close posts nothing exactly when Owner's Draw has no credit balance and
-   either retained earnings is zero or below, or there are no draws.
-8. **R8.** The close stops with the insufficient-capital error exactly when retained
-   earnings is above zero, the draw is bigger than it, and the rest of the draw is bigger
-   than Paid-In Capital. A negative Paid-In Capital balance alone doesn't raise the error.
-9. **R9.** The close reclassifies Owner's Draw to Paid-In Capital exactly when Owner's Draw
-   has a credit balance, and for exactly that amount.
-10. **R10.** The reclassification brings Owner's Draw to zero.
-11. **R11.** The reclassification moves an amount only between equity accounts, so total
-    equity doesn't change.
-12. **R12.** Every reclassification entry balances: debits equal credits.
-13. **R13.** For any year-end balances, the close's answer (no entry, the error, a
-    reclassification, or a closing entry) meets the written specification of when each
-    answer is the right one. That specification is R7′, R8, R9, and R3 to R6 for a closing
-    entry.
-14. **R14.** No other answer meets that specification. With R13, the specification and the
-    rule agree on every possible set of balances.
-15. **S1.** The setup page saves your two accounts exactly when they are different equity
-    accounts, neither is Retained Earnings, and any credit balance in Owner's Draw has been
-    confirmed with the tick box.
-16. **S2.** For every other choice, the setup page gives the matching reason: an account
-    not chosen, the same account twice, Retained Earnings chosen, an account that isn't
-    equity, or a credit balance in Owner's Draw that wasn't confirmed.
-17. **S3.** No other reason fits a given choice. With S2, the setup page's message always
-    matches the specification.
+- **R1.** Every closing entry balances: debits equal credits.
+- **R2.** The closing entry moves amounts only between equity accounts, so total equity
+  doesn't change.
+- **R3.** The close credits Owner's Draw with the full draw, so Owner's Draw ends at zero.
+- **R4.** The close takes a positive amount from Retained Earnings and never takes it
+  below zero.
+- **R5.** When the close takes from Paid-In Capital, it never takes it below zero.
+- **R6.** The close takes from Paid-In Capital only after it has used all of Retained
+  Earnings. If any Retained Earnings is left over, Paid-In Capital is untouched.
+- **R7′.** The close posts nothing exactly when Owner's Draw has no credit balance and
+  either retained earnings is zero or below, or there are no draws.
+- **R8.** The close stops with the insufficient-capital error exactly when retained
+  earnings is above zero, the draw is bigger than it, and the rest of the draw is bigger
+  than Paid-In Capital. A negative Paid-In Capital balance alone doesn't raise the error.
+- **R9.** The close reclassifies Owner's Draw to Paid-In Capital exactly when Owner's Draw
+  has a credit balance, and for exactly that amount.
+- **R10.** The reclassification brings Owner's Draw to zero.
+- **R11.** The reclassification moves an amount only between equity accounts, so total
+  equity doesn't change.
+- **R12.** Every reclassification entry balances: debits equal credits.
+- **R13.** For any year-end balances, the close's answer (no entry, the error, a
+  reclassification, or a closing entry) meets the written specification of when each
+  answer is the right one. That specification is R7′, R8, R9, and R3 to R6 for a closing
+  entry.
+- **R14.** No other answer meets that specification. With R13, the specification and the
+  rule agree on every possible set of balances.
+- **S1.** The setup page saves your two accounts exactly when they are different equity
+  accounts, neither is Retained Earnings, and any credit balance in Owner's Draw has been
+  confirmed with the tick box.
+- **S2.** For every other choice, the setup page gives the matching reason: an account
+  not chosen, the same account twice, Retained Earnings chosen, an account that isn't
+  equity, or a credit balance in Owner's Draw that wasn't confirmed.
+- **S3.** No other reason fits a given choice. With S2, the setup page's message always
+  matches the specification.
 
 Human judgment is required for several definitions in the Lean file:
 
