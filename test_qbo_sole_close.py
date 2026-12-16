@@ -227,6 +227,20 @@ class ReportRowsTests(unittest.TestCase):
         rows = {"Row": [{"ColData": [{"value": "Net Income"}], "type": "Data"}]}
         self.assertEqual(list(report_rows(rows)), [("Net Income", None, "")])
 
+    def test_parent_account_own_balance_is_read_from_its_section_header(self):
+        # An account with sub-accounts is a section: its own balance is in the header, and the
+        # summary is the total with its sub-accounts. "Equity" is a heading, not an account.
+        rows = {"Row": [{"type": "Section", "Header": {"ColData": [{"value": "Equity"}, {"value": ""}]},
+                         "Rows": {"Row": [
+                             {"type": "Section",
+                              "Header": {"ColData": [{"value": "Owner's Draw", "id": "2"}, {"value": "-7000.00"}]},
+                              "Rows": {"Row": [{"type": "Data", "ColData": [{"value": "Health", "id": "9"},
+                                                                            {"value": "-100.00"}]}]},
+                              "Summary": {"ColData": [{"value": "Total Owner's Draw"}, {"value": "-7100.00"}]}}]}}]}
+        read = list(report_rows(rows))
+        self.assertEqual(read, [("Owner's Draw", "2", "-7000.00"), ("Health", "9", "-100.00")])
+        self.assertEqual(balance(read, {"Id": "2", "Name": "Owner's Draw"}).cents, -700000)
+
 
 class FakeQBO:
     """Stands in for QBO: query returns fixed JournalEntries; request records calls."""
@@ -520,6 +534,51 @@ class DiscoveryTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 self.q.endpoints({"environment": "production"})
         self.assertEqual(str(ctx.exception), "Could not reach Intuit (no route).")
+
+
+class LostConnectionTests(unittest.TestCase):
+    """A dropped connection stops the script with a logged message, whichever way Python reports it."""
+    def failures(self):
+        import http.client, urllib.error
+        return [(urllib.error.URLError("offline"), "offline"), (TimeoutError("timed out"), "timed out"),
+                (http.client.RemoteDisconnected("closed"), "closed"),
+                (http.client.IncompleteRead(b""), "IncompleteRead")]
+
+    def test_request(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        qbo = q.QBO.__new__(q.QBO)
+        qbo.cfg, qbo.base = {"environment": "sandbox"}, "https://example.invalid"
+        qbo.tokens = {"access_expires_at": float("inf"), "access_token": "x"}
+        for error, text in self.failures():
+            for method in ("GET", "POST"):
+                with self.subTest(error=type(error).__name__, method=method):
+                    log = temp_dir(self) / "qbo_sole_close.log"
+                    with mock.patch.object(q.urllib.request, "urlopen", side_effect=error) as urlopen, \
+                            mock.patch.object(q, "LOG_PATH", log), \
+                            mock.patch.object(q, "run_command", lambda: qbo.request(method, "x")):
+                        with self.assertRaises(SystemExit) as ctx:
+                            q.main()
+                    self.assertIn("Could not reach Intuit", log.read_text())
+                    self.assertIn(text, str(ctx.exception))
+                    self.assertEqual("may have been posted" in str(ctx.exception), method == "POST")
+                    self.assertEqual(urlopen.call_count, 1)   # never retried: a retry could post twice
+
+    def test_sign_in_addresses_and_tokens(self):
+        from unittest import mock
+        import qbo_sole_close as q
+        cfg = {"environment": "sandbox"}
+        for error, text in self.failures():
+            with self.subTest(error=type(error).__name__), \
+                    mock.patch.object(q.urllib.request, "urlopen", side_effect=error):
+                with mock.patch.object(q, "_discovered", {}), self.assertRaises(SystemExit) as ctx:
+                    q.endpoints(cfg)
+                self.assertIn(text, str(ctx.exception))
+                with mock.patch.object(q, "_discovered", {"sandbox": {"token_endpoint": "https://example.invalid"}}), \
+                        mock.patch.object(q, "app_key", lambda env, name: "k"), \
+                        self.assertRaises(SystemExit) as ctx:
+                    q.token_request(cfg, {})
+                self.assertIn(text, str(ctx.exception))
 
 
 class SetupPageTests(unittest.TestCase):

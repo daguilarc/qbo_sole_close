@@ -42,6 +42,7 @@ import errno
 import hashlib
 import hmac
 import html
+import http.client
 import json
 import os
 import re
@@ -464,12 +465,17 @@ def intuit_tid(e):
     return f" (intuit_tid {tid})" if tid else ""
 
 
+# Every way Python reports a connection that failed, timed out or was cut off mid-answer.
+CONNECTION_ERRORS = (OSError, http.client.HTTPException)
+
+
 def unreachable(e):
     """The message for a network failure reaching Intuit."""
+    reason = getattr(e, "reason", None) or str(e) or type(e).__name__
     hint = ("\nThis Python has no root certificates. Run it with /usr/bin/python3, "
             "or run 'Install Certificates.command' in your Python folder."
-            if "CERTIFICATE_VERIFY_FAILED" in str(e.reason) else "")
-    return f"Could not reach Intuit ({e.reason}).{hint}"
+            if "CERTIFICATE_VERIFY_FAILED" in str(reason) else "")
+    return f"Could not reach Intuit ({reason}).{hint}"
 
 
 _discovered = {}
@@ -482,7 +488,7 @@ def endpoints(cfg):
         try:
             with urllib.request.urlopen(DISCOVERY_URL[env], timeout=30) as resp:
                 _discovered[env] = json.load(resp)
-        except urllib.error.URLError as e:
+        except CONNECTION_ERRORS as e:
             sys.exit(unreachable(e))
     return _discovered[env]
 
@@ -501,7 +507,7 @@ def token_request(cfg, form):
     except urllib.error.HTTPError as e:
         sys.exit(f"Token request failed ({e.code}){intuit_tid(e)}: {e.read().decode()}\n"
                  "If the connection expired, run:  python3 qbo_sole_close.py setup")
-    except urllib.error.URLError as e:
+    except CONNECTION_ERRORS as e:
         sys.exit(unreachable(e))
 
 
@@ -554,6 +560,11 @@ class QBO:
                     self.refresh()
                     continue
                 sys.exit(f"QuickBooks API error {e.code} on {method} {path}{intuit_tid(e)}: {e.read().decode()}")
+            except CONNECTION_ERRORS as e:
+                sys.exit(unreachable(e) + (
+                    "\nThe connection failed while posting, so the entry may have been posted. Check QuickBooks, "
+                    "or run the close again: it looks for the entry first and won't post it twice."
+                    if method == "POST" else ""))
 
     def query(self, sql):
         return self.request("GET", "query", {"query": sql}).get("QueryResponse", {})
@@ -570,10 +581,13 @@ def last_closed_fiscal_year(fy_start_month, today):
 
 
 def report_rows(rows):
-    """Yield (name, account id or None, amount) for every data row, at any nesting depth."""
+    """Yield (name, account id or None, amount) for every account and data row, at any nesting
+    depth. An account with sub-accounts is a section whose header holds the account's own
+    balance; a header with no id ("Equity") is only a heading."""
     for row in rows.get("Row", []):
-        if "ColData" in row:
-            cols = row["ColData"]
+        header = row.get("Header", {}).get("ColData", [])
+        cols = row.get("ColData") or (header if header and header[0].get("id") else None)
+        if cols:
             # A row with no amount column (e.g. Net Income in a year with no activity) is zero.
             amount = cols[-1].get("value", "") if len(cols) > 1 else ""
             yield cols[0].get("value", ""), cols[0].get("id"), amount
