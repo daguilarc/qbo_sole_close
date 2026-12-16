@@ -138,8 +138,6 @@ SPLIT_PROBLEMS = {
     "shares_total": "The {label} account and its sub-accounts don't add up to QuickBooks' total of {text}.",
     "shared_account": "QuickBooks account Id {text} is part of more than one of your chosen accounts, so it "
                       "would be counted twice. Choose accounts that don't contain each other.",
-    "no_proportion": "The Paid-In Capital accounts total {text}, so there is no share of it to split the "
-                     "entry by. Choose a Paid-In Capital account without sub-accounts.",
 }
 
 

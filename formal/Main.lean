@@ -13,9 +13,8 @@ With the last part, `plan` also splits each line across the picked account and i
 sub-accounts (`splitLines`) and answers `"allocated"`: the lines to post, each with its
 account `"id"`. DRAW and CAP are then totals, and each ID AMOUNT pair is one account's own
 balance, the picked account first. It refuses, with `"error"`, in this order:
-`shares_total` (a selection's balances do not add up to its total; field `draw` or `cap`),
-`shared_account` (an account is in two selections; text is its id) and `no_proportion`
-(Paid-In Capital has sub-accounts but no positive total to split by).
+`shares_total` (a selection's balances do not add up to its total; field `draw` or `cap`)
+and `shared_account` (an account is in two selections; text is its id).
 
 Amounts are the raw Balance Sheet text (blank is zero). `plan` adds the Net Income
 texts to RE before applying the rule. Account ids are plain
@@ -154,7 +153,7 @@ def allocatedField (o : Outcome) (d c : Int) : List String → Except String Str
       | .paidInCapital => cs
     match splitLines sel (lines o) with
     | some out => return ",\"allocated\":[" ++ ",".intercalate (out.map splitLineJson) ++ "]"
-    | none => throw (errJson "no_proportion" "cap" (showAmount c))
+    | none => throw "usage"   -- a selection with no account
   | _ => .error "usage"
 
 def run : List String → Except String String

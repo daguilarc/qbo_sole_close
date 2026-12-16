@@ -45,13 +45,15 @@ those accounts in proportion to each one's share of the total:
   33.33, 33.33 and 33.34. The parts always add up to the whole, and each is within a cent of
   its exact share. A sub-account whose balance has the opposite sign gets its part on the
   opposite side of the entry.
+- **No proportion to follow:** if a credit balance in Owner's Draw moves to Paid-In Capital
+  and the Paid-In Capital total is zero or negative, the whole amount goes to the Paid-In
+  Capital account you chose.
 
 Splitting in proportion is this tool's default, not an accounting standard. The code is open
 source: if you prefer another split, change `allocate` in `formal/QboRule.lean` and rebuild.
 
-The close stops and posts nothing if the separate balances don't add up to QuickBooks' total,
-if one of your two accounts contains the other, or if a credit balance in Owner's Draw would
-move to a Paid-In Capital account that has sub-accounts but no positive total to split by.
+The close stops and posts nothing if the separate balances don't add up to QuickBooks' total
+or if one of your two accounts contains the other.
 
 Read the table from top to bottom. The first row that matches decides the entry.
 
@@ -200,6 +202,7 @@ picks; Lean proves them by arithmetic on the three year-end balances. In order:
   entry.
 - **R14.** No other answer meets that specification. With R13, the specification and the
   rule agree on every possible set of balances.
+- **R15.** If Paid-In Capital has no debit balance before the close, it has none after it.
 - **AL1.** When an amount is split across an account and its sub-accounts, the parts add up
   to exactly that amount.
 - **AL2.** Each part is less than a cent from its exact proportional share.
@@ -221,8 +224,12 @@ picks; Lean proves them by arithmetic on the three year-end balances. In order:
 
 Human judgment is required for several definitions in the Lean file:
 
-- `allocate` splits an amount across sub-accounts in proportion to their balances (ruled
-  2026-12-15).
+- `allocate` splits an amount across sub-accounts in proportion to their balances, and
+  `splitLine` gives the whole amount to the account you chose when there is no proportion to
+  follow (both ruled 2026-12-15).
+- `capitalNotDebit` says Paid-In Capital cannot have a debit balance (ruled 2026-12-15).
+  This is an axiom of accounting judgment, not something proved. R15 proves the close never
+  breaks it. The close does not check that your books already follow it.
 - `classify` treats all three accounts as equity, with Owner's Draw as contra-equity
   (ruled 2026-11-11). R2 and R11 use it.
 - `positiveDrawIsContribution` treats a credit balance in Owner's Draw as owner
@@ -668,7 +675,7 @@ Three Lean files in `formal/` hold the rule:
   `Transaction`, which can't be constructed unless debits equal credits.
 
 The program and the proofs import the same `QboRule.lean`, so there is no second copy of the
-rule to drift apart. The theorems, R1 to R14 for the closing rule, AL1 to AL6 for the split across
+rule to drift apart. The theorems, R1 to R15 for the closing rule, AL1 to AL6 for the split across
 sub-accounts and S1 to S3 for the setup page, are listed in order in plain English under
 [Why bother with proofs?](#why-bother-with-proofs). In the file, R13 (`plan_meets_spec`)
 and R14 (`spec_unique`) are proved first, and R3 to R9 are derived from them; S1

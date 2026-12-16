@@ -435,6 +435,20 @@ def netLines (k : Acct) (ls : List Line) : Int :=
 def netSplit (k : Acct) (ls : List AccountLine) : Int :=
   (ls.map fun l => if l.acct = k then signed l.side l.cents else 0).sum
 
+/-- R15: if Paid-In Capital has no debit balance before the close, it has none after it,
+whatever the outcome. Debits lower the balance, so the balance afterwards is `cap` less the
+entry's net debit. Depends on the judgment `capitalNotDebit`. -/
+theorem close_keeps_capital (re draw cap : Int) (h : capitalNotDebit cap) :
+    capitalNotDebit (cap - netLines .paidInCapital (lines (plan re draw cap))) := by
+  cases ho : plan re draw cap with
+  | nothing | insufficient => simpa [lines, netLines] using h
+  | reclassify a => simp [lines, netLines, signed, capitalNotDebit] at *; omega
+  | post a b =>
+    have := capital_stays_nonneg ho
+    by_cases hb : b = 0
+    · simpa [lines, netLines, signed, hb] using h
+    · simp [lines, netLines, signed, hb, capitalNotDebit] at *; omega
+
 theorem netSplit_append (k : Acct) (a b : List AccountLine) :
     netSplit k (a ++ b) = netSplit k a + netSplit k b := by simp [netSplit]
 
@@ -466,13 +480,13 @@ theorem allocate_length (n t before : Int) (ss : List Int) :
 theorem splitLine_net (k : Acct) (l : Line) (shares : List Share) (out : List AccountLine)
     (h : splitLine l shares = some out) : netSplit k out = netLines k [l] := by
   match shares, h with
-  | [one], h => simp only [splitLine, Option.some.injEq] at h; subst h; simp [netSplit, netLines]
-  | a :: b :: rest, h =>
+  | picked :: subs, h =>
     simp only [splitLine] at h
     split_ifs at h with hz
+    · simp only [Option.some.injEq] at h; subst h; simp [netSplit, netLines]
     simp only [Option.some.injEq] at h
     subst h
-    have ht : ((a :: b :: rest).map Share.cents).sum ≠ 0 := fun h0 => hz (Or.inl h0)
+    have ht : ((picked :: subs).map Share.cents).sum ≠ 0 := fun h0 => hz (Or.inr (Or.inl h0))
     rw [netSplit_partLines _ _ _ _ _ (by simp [allocate_length])]
     unfold total
     rw [allocate_sum (l.cents : Int) _ ht]

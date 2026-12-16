@@ -6,8 +6,10 @@
 - AS-3: the overall rules do not change and must hold for the totals.
 - AS-4: anyone who wants another split can change the open-source code.
 - AS-5: Paid-In Capital can't be a sub-account of Owner's Draw.
-- OPEN: where a credit balance in Owner's Draw goes when Paid-In Capital has
-  sub-accounts and its total is zero or negative. Until ruled, refuse, post nothing.
+- AS-6: when there is no proportion to follow (the Paid-In Capital total is zero or
+  negative), the whole amount goes to the picked account.
+- AS-7: Paid-In Capital cannot have a debit balance; an axiom of accounting judgment.
+  Named `capitalNotDebit`; R15 proves the close preserves it. Not a new refusal (AS-3).
 
 ## Shares
 `account_shares` walks the report. A section with an id is an account with
@@ -41,13 +43,12 @@ Theorems:
 
 ## Refusals, all before anything is posted
 - shares that do not add up to the total;
-- an account in both selections (it would be counted twice);
-- the OPEN case above.
+- an account in both selections (it would be counted twice).
 
 A draw total of zero posts nothing even if sub-accounts offset each other (AS-3).
 
 ## Interface
 `plan RE DRAW CAP [NET_INCOME ...] [draw ID AMOUNT ... cap ID AMOUNT ...]`. With shares,
 the answer gains `"allocated"`: objects with `account`, `id`, `side`, `cents`, `text`.
-New errors: `shares_total`, `shared_account`, `no_proportion`. Python posts `allocated`.
+New errors: `shares_total`, `shared_account`. Python posts `allocated`.
 `entry_digest` covers every line's account Id.

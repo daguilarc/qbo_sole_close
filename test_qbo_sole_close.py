@@ -356,9 +356,12 @@ class SubAccountTests(unittest.TestCase):
         capital = section("3", "Paid-In Capital", "10000.00", "3000.00", leaf("2", "Owner's Draw", "-7000.00"))
         self.refused(split_books("5000.00", capital), "counted twice")
 
-    def test_no_positive_capital_total_to_split_by_is_refused(self):
-        capital = section("3", "Paid-In Capital", "5.00", "0.00", leaf("4", "A", "-5.00"))
-        self.refused(split_books("0.00", leaf("2", "Owner's Draw", "700.00"), capital), "no share of it")
+    def test_draw_credit_goes_to_the_picked_capital_account_when_there_is_no_proportion(self):
+        for own, total in (("5.00", "0.00"), ("2.00", "-3.00")):
+            with self.subTest(total=total):
+                capital = section("3", "Paid-In Capital", own, total, leaf("4", "A", "-5.00"))
+                self.assertEqual(self.posted(split_books("0.00", leaf("2", "Owner's Draw", "700.00"), capital)),
+                                 [("Debit", "2", 700.0), ("Credit", "3", 700.0)])
 
 
 class RunCloseOutputTests(unittest.TestCase):

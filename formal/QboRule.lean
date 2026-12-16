@@ -98,13 +98,22 @@ def partLines (acct : Acct) (side : Side) : List Nat → List Int → List Accou
 /-- The total of a selection. -/
 def total (shares : List Share) : Int := (shares.map Share.cents).sum
 
-/-- A line split across its selection; `none` when there is no proportion to follow. An
-account without sub-accounts takes the whole line. -/
+/-- Judgment: Paid-In Capital cannot have a debit balance (below zero here, where credit
+balances are positive). An axiom of this tool's accounting, not something proved. Ruled by
+the owner of this repo, 2026-12-15. The rule does not check the balance it is given:
+`close_keeps_capital` proves that the close never breaks this. -/
+abbrev capitalNotDebit (cap : Int) : Prop := 0 ≤ cap
+
+/-- A line split across its selection. Judgment: when there is no proportion to follow (no
+sub-accounts, or a Paid-In Capital total that is zero or negative), the picked account,
+first in the list, takes the whole line. Ruled by the owner of this repo, 2026-12-15.
+`none` only for an empty selection. -/
 def splitLine (l : Line) : List Share → Option (List AccountLine)
   | [] => none
-  | [one] => some [⟨l.acct, one.id, l.side, l.cents⟩]
-  | shares =>
-    if total shares = 0 ∨ (l.acct = .paidInCapital ∧ total shares < 0) then none
+  | picked :: subs =>
+    let shares := picked :: subs
+    if subs.isEmpty ∨ total shares = 0 ∨ (l.acct = .paidInCapital ∧ ¬ capitalNotDebit (total shares)) then
+      some [⟨l.acct, picked.id, l.side, l.cents⟩]
     else some (partLines l.acct l.side (shares.map Share.id)
       (allocate l.cents (total shares) 0 (shares.map Share.cents)))
 

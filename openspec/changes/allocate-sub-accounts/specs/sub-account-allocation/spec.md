@@ -26,3 +26,7 @@ the entry posts.
 #### Scenario: An account in both selections
 - **WHEN** the Owner's Draw account is a sub-account of the picked Paid-In Capital account
 - **THEN** the close stops with an error and posts nothing
+
+#### Scenario: No proportion to follow
+- **WHEN** Owner's Draw is 700.00 and the picked Paid-In Capital account and its sub-accounts total zero or less
+- **THEN** the entry is Dr Owner's Draw 700.00, Cr the picked Paid-In Capital account 700.00
