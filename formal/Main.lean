@@ -27,7 +27,7 @@ object on one line. Every amount is given as `{"cents":N,"text":"D.CC"}`, the te
 `showCents` (which `showCents_parses` proves reads back to N). `amount` also gives
 `"draw_needs_confirmation"` (`drawNeedsConfirmation` of the amount). `plan` also gives the
 balances it used: `net_income` (the sum of the NET_INCOME texts), `retained` (RE plus that),
-`draw`, `cap`, `drawn` (minus the draw) and `draw_needs_confirmation`; each journal line
+`draw`, `cap`, `drawn` (minus the draw), `has_draws` (the draw is below zero) and `draw_needs_confirmation`; each journal line
 also has `"text"`. A refused amount is
 `{"error":"sub_cent"|"format","field":NAME,"text":THE_TEXT}` and an unusable id is
 `{"error":"bad_id","field":NAME,"text":THE_TEXT}`; the first refusal wins, in this
@@ -94,7 +94,8 @@ def outcomeFields (o : Outcome) : String :=
    | .nothing => "nothing\""
    | .insufficient => "insufficient\""
    | .post a b => "post\",\"from_re\":" ++ toString a ++ ",\"from_cap\":" ++ toString b
-   | .reclassify a => "reclassify\",\"amount\":" ++ toString a) ++
+   | .reclassify a => "reclassify\",\"amount\":" ++ toString a
+   | .toCapital loss _ => "to_capital\",\"loss\":" ++ toString loss) ++
   ",\"lines\":" ++ linesJson o
 
 def errJson (kind field text : String) : String :=
@@ -172,6 +173,7 @@ def run : List String → Except String String
     return "{" ++ outcomeFields (plan (r + n) d c) ++ split ++ ",\"net_income\":" ++ amountJson n ++
       ",\"retained\":" ++ amountJson (r + n) ++ ",\"draw\":" ++ amountJson d ++
       ",\"cap\":" ++ amountJson c ++ ",\"drawn\":" ++ amountJson (-d) ++
+      ",\"has_draws\":" ++ toString (decide (d < 0)) ++
       ",\"draw_needs_confirmation\":" ++ toString (decide (drawNeedsConfirmation d)) ++ "}"
   | "accept" :: draw :: cap :: re :: bal :: confirmed :: equity => do
     let e ← equity.mapM (accountId "equity")

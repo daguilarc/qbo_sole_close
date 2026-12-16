@@ -45,8 +45,8 @@ those accounts in proportion to each one's share of the total:
   33.33, 33.33 and 33.34. The parts always add up to the whole, and each is within a cent of
   its exact share. A sub-account whose balance has the opposite sign gets its part on the
   opposite side of the entry.
-- **No proportion to follow:** if a credit balance in Owner's Draw moves to Paid-In Capital
-  and the Paid-In Capital total is zero or negative, the whole amount goes to the Paid-In
+- **No proportion to follow:** if the close adds to Paid-In Capital (a credit balance in
+  Owner's Draw, less any loss) and the Paid-In Capital total is zero or negative, the whole amount goes to the Paid-In
   Capital account you chose.
 
 Splitting in proportion is this tool's default, not an accounting standard. The code is open
@@ -59,21 +59,28 @@ Read the table from top to bottom. The first row that matches decides the entry.
 
 | Situation | Journal entry |
 | --- | --- |
-| Owner's Draw has a credit (positive) balance | **Dr** Owner's Draw, **Cr** Paid-In Capital, both for that balance, whatever retained earnings is |
-| Owner's Draw has a debit balance (the owner withdrew cash) and retained earnings is zero or negative | nothing. Owner's Draw keeps its balance, and that balance carries into the next year. If the draw is larger than Paid-In Capital, there is still no error. |
-| No owner's draws (draw balance is zero) | nothing. Owner's Draw keeps its balance. |
+| The close would take Paid-In Capital below zero | Error: *"The Owner's Draw account exceeds available capital… Please check account settings and previous year-end closings."* With no draws, it names the loss in retained earnings instead. Nothing is posted. |
+| Retained earnings is negative (a loss), or is zero and there are draws | Retained Earnings and Owner's Draw both go to zero, and Paid-In Capital takes the net. With a loss of 1,000 and draws of 4,000: **Dr** Paid-In Capital 5,000, **Cr** Retained Earnings 1,000, **Cr** Owner's Draw 4,000. |
+| Owner's Draw has a credit (positive) balance | **Dr** Owner's Draw, **Cr** Paid-In Capital, both for that balance |
+| No owner's draws (draw balance is zero) | nothing |
 | Draw ≤ retained earnings | **Dr** Retained Earnings, **Cr** Owner's Draw, both for the draw amount. Whatever retained earnings is left stays there. |
-| Draw > retained earnings + Paid-In Capital | Error: *"The Owner's Draw account exceeds available capital… Please check account settings and previous year-end closings."* Nothing is posted. |
-| Draw > retained earnings, and the part above retained earnings is no more than Paid-In Capital | **Dr** Retained Earnings (all of it), **Dr** Paid-In Capital (the rest), **Cr** Owner's Draw (the full draw) |
+| Draw > retained earnings | **Dr** Retained Earnings (all of it), **Dr** Paid-In Capital (the rest), **Cr** Owner's Draw (the full draw) |
 
 A **credit (positive) Owner's Draw balance** means money was put into the business and recorded
 in Owner's Draw—for example, the owner may have refunded a draw in excess of the original
 transaction amount. The close moves that balance to Paid-In Capital. The setup page asks you to tick a box
 confirming this account choice (see Part A, Step 3).
 
-Taking the shortfall from Paid-In Capital only after retained earnings is used up is the
-basic accounting judgment this script implements as a rule. This is an arbitrary choice
-intended to help sole proprietors, not an accounting standard per se.
+The basic accounting judgment this script implements is that every other equity account
+closes to Paid-In Capital, and Paid-In Capital itself cannot go below zero. Retained earnings
+covers the draw first, and Paid-In Capital covers the rest and any loss. If it can't, the
+business potentially has working capital deficiencies, which no closing entry can fix, so the
+close stops.
+This is a choice intended to help sole proprietors, not an accounting standard per se.
+
+**After a loss,** Retained Earnings starts the new year at zero, because the loss has moved to
+Paid-In Capital. The loss still shows in that year's Profit and Loss report and in the
+`CLOSE-<year>` entry.
 
 The journal entry is dated the **first day of the new fiscal year** and gets the journal number
 `CLOSE-<year>`. It uses the fiscal year start month set in your QuickBooks company settings, so a fiscal year that isn't the calendar year works too. For a fiscal year that ends December 31, 2025, the entry is dated January 1,
@@ -122,14 +129,17 @@ setup page shows the same link at the bottom.
 
 ```mermaid
 flowchart TD
-    A[Read the year-end Balance Sheet] --> B{Owner's Draw has a credit balance?}
-    B -- yes --> R[Reclassify that balance to Paid-In Capital]
-    B -- no --> C{Owner's Draw is a withdrawal and Retained Earnings is above zero?}
-    C -- no --> N[Nothing to close]
-    C -- yes --> D{Draw more than Retained Earnings, and the rest more than Paid-In Capital?}
-    D -- yes --> E[Error: post nothing]
-    D -- no --> F[Closing entry]
-    R --> G{CLOSE-year already posted?}
+    A[Read the year-end Balance Sheet] --> B{Would the close take Paid-In Capital below zero?}
+    B -- yes --> E[Error: post nothing]
+    B -- no --> C{A loss, or draws with no Retained Earnings?}
+    C -- yes --> L[Close the loss and Owner's Draw to Paid-In Capital]
+    C -- no --> D{Owner's Draw has a credit balance?}
+    D -- yes --> R[Reclassify that balance to Paid-In Capital]
+    D -- no --> H{Any draws?}
+    H -- no --> N[Nothing to close]
+    H -- yes --> F[Close the draw to Retained Earnings, then Paid-In Capital]
+    L --> G{CLOSE-year already posted?}
+    R --> G
     F --> G
     G -- yes --> S[Stop: post nothing]
     G -- no --> P[Post one journal entry dated the first day of the new fiscal year]
@@ -144,7 +154,7 @@ in: each claim about the rule is a theorem, and Lean accepts the file only if ev
 every proof is correct.
 
 **What is proved.** For any year-end balances, the program's answer (no entry, the error, a
-reclassification, or a closing entry) is the one the written specification calls right, and
+reclassification, a closing entry, or a close to Paid-In Capital) is the one the written specification calls right, and
 no other answer is. The journal lines the program returns are exactly the entries of a
 Pacioli `Transaction` (a library of double-entry bookkeeping, described below), so they
 balance and leave total equity unchanged. The program reads each Balance Sheet amount with a
@@ -172,9 +182,11 @@ unchanged. Those guarantees do not show that the amounts are right. An entry can
 amount from the wrong account.
 
 Pacioli does not touch the rule itself. It supplies the form of a journal entry and the two
-guarantees above, which theorems R1, R2, R11 and R12 apply to this tool's two kinds of
-entry. The other theorems are this repository's own and are about the amounts the rule
-picks; Lean proves them by arithmetic on the three year-end balances. In order:
+guarantees above, which theorems R1, R2, R11 and R12 apply to the first two kinds of
+entry; L4 and L5, in the same file, cover every kind. The other theorems are this repository's own and are about the amounts the rule
+picks; Lean proves them by arithmetic on the three year-end balances. R3 to R6 are about a
+closing entry against positive retained earnings, R9 to R12 about a reclassification, and R18
+about a close to Paid-In Capital; R15 to R17 cover every case. In order:
 
 - **R1.** Every closing entry balances: debits equal credits.
 - **R2.** The closing entry moves amounts only between equity accounts, so total equity
@@ -185,24 +197,28 @@ picks; Lean proves them by arithmetic on the three year-end balances. In order:
 - **R5.** When the close takes from Paid-In Capital, it never takes the total below zero.
 - **R6.** The close takes from Paid-In Capital only after it has used all of Retained
   Earnings. If any Retained Earnings is left over, Paid-In Capital is untouched.
-- **R7′.** The close posts nothing exactly when Owner's Draw has no credit balance and
-  either retained earnings is zero or below, or there are no draws.
-- **R8.** The close stops with the insufficient-capital error exactly when retained
-  earnings is above zero, the draw is bigger than it, and the rest of the draw is bigger
-  than Paid-In Capital. A negative Paid-In Capital balance alone doesn't raise the error.
+- **R7′.** The close posts nothing exactly when Owner's Draw is zero and there is no loss.
+- **R8.** The close stops with the insufficient-capital error exactly when retained earnings
+  doesn't cover the draw and the shortfall, with any loss, would take Paid-In Capital below
+  zero. A negative Paid-In Capital balance alone doesn't raise the error.
 - **R9.** The close reclassifies Owner's Draw to Paid-In Capital exactly when Owner's Draw
-  has a credit balance, and for exactly that amount.
+  has a credit balance and there is no loss, and for exactly that amount.
 - **R10.** The reclassification brings Owner's Draw to zero.
 - **R11.** The reclassification moves an amount only between equity accounts, so total
   equity doesn't change.
 - **R12.** Every reclassification entry balances: debits equal credits.
 - **R13.** For any year-end balances, the close's answer (no entry, the error, a
-  reclassification, or a closing entry) meets the written specification of when each
-  answer is the right one. That specification is R7′, R8, R9, and R3 to R6 for a closing
-  entry.
+  reclassification, a closing entry, or a close to Paid-In Capital) meets the written
+  specification of when each answer is the right one. That specification is R7′, R8, R9,
+  R3 to R6 for a closing entry, and R18 for a close to Paid-In Capital.
 - **R14.** No other answer meets that specification. With R13, the specification and the
   rule agree on every possible set of balances.
 - **R15.** If Paid-In Capital has no debit balance before the close, it has none after it.
+- **R16.** Unless the close stops with the error, Owner's Draw always ends at zero.
+- **R17.** Unless the close stops with the error, Retained Earnings never ends below zero.
+- **R18.** The close to Paid-In Capital happens exactly when there is a loss, or a draw with no
+  retained earnings, that Paid-In Capital can absorb. It takes Retained Earnings and Owner's
+  Draw to zero and leaves Paid-In Capital at the sum of all three balances.
 - **AL1.** When an amount is split across an account and its sub-accounts, the parts add up
   to exactly that amount.
 - **AL2.** Each part is less than a cent from its exact proportional share.
@@ -211,7 +227,7 @@ picks; Lean proves them by arithmetic on the three year-end balances. In order:
 - **AL4.** Taking no more than the Paid-In Capital total leaves each account between zero and
   where it was. No positive balance is taken below zero, and a negative one moves toward zero.
 - **AL5.** The split entry still balances and leaves total equity unchanged.
-- **AL6.** The split changes no total, so what R3 to R6 and R10 say holds for the totals of
+- **AL6.** The split changes no total, so what R3 to R6, R10 and R15 to R18 say holds for the totals of
   the accounts you chose.
 - **S1.** The setup page saves your two accounts exactly when they are different equity
   accounts, neither is Retained Earnings, and any credit balance in Owner's Draw has been
@@ -227,14 +243,15 @@ Human judgment is required for several definitions in the Lean file:
 - `allocate` splits an amount across sub-accounts in proportion to their balances, and
   `splitLine` gives the whole amount to the account you chose when there is no proportion to
   follow (both ruled 2026-12-15).
+- `closesToCapital` closes a loss, or a draw with no retained earnings, to Paid-In Capital
+  (ruled 2026-12-15). `Spec` and R18 name it.
 - `capitalNotDebit` says Paid-In Capital cannot have a debit balance (ruled 2026-12-15).
   This is an axiom of accounting judgment, not something proved. R15 proves the close never
   breaks it. The close does not check that your books already follow it.
 - `classify` treats all three accounts as equity, with Owner's Draw as contra-equity
   (ruled 2026-11-11). R2 and R11 use it.
 - `positiveDrawIsContribution` treats a credit balance in Owner's Draw as owner
-  contributions (ruled 2026-11-15). R7′, R9 and R10 state it as a condition. R3 to R6 and
-  R8 depend on it through the rule itself, without stating it. The specification `Spec` (R13, R14) names it.
+  contributions (ruled 2026-11-15). R9 and R10 state it as a condition. The specification `Spec` (R13, R14) names it.
 - `separateAccounts` and `drawNeedsConfirmation` are the setup page's account rules (ruled
   2026-11-15). They are used by S1, the theorem that the setup page saves your account
   choices only when the two accounts are different equity accounts, neither is Retained
@@ -290,7 +307,7 @@ The first time you open the app, it asks for your keys in dialog boxes: click **
 
 1. Click **Connect to QuickBooks** and sign in. Only a QuickBooks admin can connect.
 2. Choose your **Owner's Draw** and **Paid-In Capital** accounts, then click **Preview** and then **Save** (the button under the account menus). The rule that decides the entry is in [The automated journal entry](#the-automated-journal-entry). Preview shows the entry, and Save only stores your account choices on your Mac; nothing changes in QuickBooks until you click **Post close**.
-3. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. A sandbox company has Intuit's test-company name, such as "Sandbox Company US …", so you can tell it isn't your real company. You can skip Part C unless you want to use a real company. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated Owner's Draw close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
+3. Under **Close the year**, check the entry. It always closes the most recent fiscal year that has ended, dated the first day of the next one, so run it after your year ends. The page shows the connected company's name at the top, so check that first. A sandbox company has Intuit's test-company name, such as "Sandbox Company US …", so you can tell it isn't your real company. You can skip Part C unless you want to use a real company. To post it, tick the box and click **Post close**, which writes one real journal entry into that company, with the memo "Automated year-end equity close for fiscal year ending …". To undo a posted entry, delete the `CLOSE-<year>` entry in QuickBooks.
 4. Click **Done** to quit. The app also quits after 30 minutes without use. Saved keys and accounts stay; only choices you have not saved are lost. Open it again to bring the page back.
 
 Intuit ends a connection that goes unused for about 100 days. Open the app now and then, or click **Reconnect to QuickBooks** when it asks. Posted entries are not affected, and Reconnect means signing in again.
@@ -675,7 +692,7 @@ Three Lean files in `formal/` hold the rule:
   `Transaction`, which can't be constructed unless debits equal credits.
 
 The program and the proofs import the same `QboRule.lean`, so there is no second copy of the
-rule to drift apart. The theorems, R1 to R15 for the closing rule, AL1 to AL6 for the split across
+rule to drift apart. The theorems, R1 to R18 for the closing rule, AL1 to AL6 for the split across
 sub-accounts and S1 to S3 for the setup page, are listed in order in plain English under
 [Why bother with proofs?](#why-bother-with-proofs). In the file, R13 (`plan_meets_spec`)
 and R14 (`spec_unique`) are proved first, and R3 to R9 are derived from them; S1

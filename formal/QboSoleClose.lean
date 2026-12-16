@@ -33,7 +33,7 @@ magnitudes (`ℕ` cents).
 The program `qbo_rule` runs the definitions in `QboRule.lean` (`plan`, `lines`,
 `splitLines`, `accept`, `parseAmount`, `showCents`); this file imports that file and proves facts
 about those same definitions, so no second copy exists. `Spec` (below) states what
-R3–R6, R7′, R8 and R9 say about one outcome; R13 and R14 prove an outcome meets
+R3–R6, R7′, R8, R9 and R18 say about one outcome; R13 and R14 prove an outcome meets
 `Spec` exactly when it is `plan`'s, and R3–R9 are derived from that. The setup page's
 account rule works the same way: `AcceptSpec` describes each verdict, and S2 and S3
 prove a verdict meets it exactly when it is `accept`'s. L1–L5 prove the journal
@@ -144,11 +144,14 @@ R14 tie the two together. -/
 def Spec (re draw cap : Int) (o : Outcome) : Prop :=
   match o with
   | .nothing =>                                                   -- R7′
-      ¬ positiveDrawIsContribution draw ∧ (re ≤ 0 ∨ draw = 0)
+      re ≥ 0 ∧ draw = 0
   | .insufficient =>                                              -- R8
-      re > 0 ∧ -draw > re ∧ -draw - re > cap
+      re + draw < 0 ∧ ¬ capitalNotDebit (cap + re + draw)
   | .reclassify a =>                                              -- R9
-      positiveDrawIsContribution draw ∧ (a : Int) = draw
+      re ≥ 0 ∧ positiveDrawIsContribution draw ∧ (a : Int) = draw
+  | .toCapital loss d =>                                          -- R18
+      closesToCapital re draw ∧ (loss : Int) = -re ∧ d = draw ∧
+        (re + draw < 0 → capitalNotDebit (cap + re + draw))
   | .post a b => Posting re draw cap a b
 
 /-- R13: the rule meets its specification. -/
@@ -156,20 +159,26 @@ theorem plan_meets_spec (re draw cap : Int) : Spec re draw cap (plan re draw cap
   -- `split_ifs` makes one goal per branch of `plan`; linear arithmetic (`omega`)
   -- proves each. The `.post` branch is a `Posting`, so each of its 5 fields is a goal.
   unfold plan
-  split_ifs <;> simp only [Spec, positiveDrawIsContribution] at * <;>
-    first | omega | exact ⟨by omega, by omega, by omega, by omega, by omega⟩
+  split_ifs <;> simp only [Spec, positiveDrawIsContribution, capitalNotDebit, closesToCapital] at * <;>
+    first
+    | omega
+    | exact ⟨by omega, by omega, trivial, fun _ => by omega⟩      -- `.toCapital`
+    | exact ⟨by omega, by omega, by omega, by omega, by omega⟩   -- `.post`
 
 /-- R14: only the rule meets it: any outcome satisfying `Spec` is the one `plan`
 gives. -/
 theorem spec_unique (re draw cap : Int) (o : Outcome) (h : Spec re draw cap o) :
     o = plan re draw cap := by
-  unfold plan
+  unfold plan positiveDrawIsContribution capitalNotDebit closesToCapital
   cases o with
-  | nothing => simp only [Spec, positiveDrawIsContribution] at h; split_ifs <;> first | rfl | omega
-  | insufficient => simp only [Spec] at h; split_ifs <;> first | rfl | omega
+  | nothing => simp only [Spec] at h; split_ifs <;> first | rfl | omega
+  | insufficient => simp only [Spec, capitalNotDebit] at h; split_ifs; rfl
   | reclassify a =>
     simp only [Spec, positiveDrawIsContribution] at h
-    split_ifs <;> (congr 1; omega)
+    split_ifs <;> first | omega | (congr 1; omega)
+  | toCapital loss d =>
+    simp only [Spec, capitalNotDebit, closesToCapital] at h
+    split_ifs <;> first | omega | (simp only [Outcome.toCapital.injEq]; constructor <;> omega)
   | post a b =>
     obtain ⟨draw_zeroed, re_positive, re_nonneg, cap_nonneg, re_first⟩ := h
     split_ifs <;> first | omega | (simp only [Outcome.post.injEq]; constructor <;> omega)
@@ -215,24 +224,25 @@ theorem capital_only_after_re {re draw cap : Int} {a b : ℕ} (h : plan re draw 
   have := re_used_first (Nat.pos_of_ne_zero b_ne_zero)
   omega
 
-/-- R7′: nothing is posted exactly when the draw is not a contribution and
-retained earnings ≤ 0 or there are no draws. -/
+/-- R7′: nothing is posted exactly when Owner's Draw is zero and there is no loss. -/
 theorem nothing_iff (re draw cap : Int) :
     plan re draw cap = .nothing ↔
-      (¬ positiveDrawIsContribution draw ∧ (re ≤ 0 ∨ draw = 0)) :=
+      (re ≥ 0 ∧ draw = 0) :=
   (eq_comm.trans (spec_iff_plan re draw cap .nothing).symm)
 
-/-- R8: the error fires exactly when retained earnings is positive, the draw exceeds
-it, and the shortfall exceeds Paid-In Capital. A negative capital balance alone is not an error. -/
+/-- R8: the error fires exactly when retained earnings does not cover the draw and the
+shortfall, with any loss, would take Paid-In Capital below zero. A negative capital balance
+alone is not an error. Depends on the judgment `capitalNotDebit`. -/
 theorem insufficient_iff (re draw cap : Int) :
-    plan re draw cap = .insufficient ↔ (re > 0 ∧ -draw > re ∧ -draw - re > cap) :=
+    plan re draw cap = .insufficient ↔
+      (re + draw < 0 ∧ ¬ capitalNotDebit (cap + re + draw)) :=
   (eq_comm.trans (spec_iff_plan re draw cap .insufficient).symm)
 
-/-- R9: a reclassification is planned exactly when the draw is a contribution,
-and its amount is the draw balance. -/
+/-- R9: a reclassification is planned exactly when the draw is a contribution and there is
+no loss, and its amount is the draw balance. -/
 theorem reclassify_iff (re draw cap : Int) (a : ℕ) :
     plan re draw cap = .reclassify a ↔
-      (positiveDrawIsContribution draw ∧ (a : Int) = draw) :=
+      (re ≥ 0 ∧ positiveDrawIsContribution draw ∧ (a : Int) = draw) :=
   (eq_comm.trans (spec_iff_plan re draw cap (.reclassify a)).symm)
 
 /-- R10: the reclassification zeroes Owner's Draw. -/
@@ -240,7 +250,7 @@ theorem reclass_zeroes_draw {re draw cap : Int} {a : ℕ}
     (h : plan re draw cap = .reclassify a) :
     positiveDrawIsContribution draw ∧ draw - (a : Int) = 0 := by
   have := (reclassify_iff re draw cap a).1 h
-  exact ⟨this.1, by omega⟩
+  exact ⟨this.2.1, by omega⟩
 
 /-! ## Setup page: which accounts may be saved -/
 
@@ -325,6 +335,40 @@ theorem lines_post_without_capital (a : ℕ) :
       (closingEntries a 0).filter (fun e => decide (e.account ≠ .paidInCapital)) := by
   simp [lines, Line.toEntry, closingEntries]
 
+/-- Debits count up and credits count down. -/
+def signed : Side → Nat → Int
+  | .debit, c => c
+  | .credit, c => -c
+
+/-- Debits less credits that an entry's lines give the selection `k`. -/
+def netLines (k : Acct) (ls : List Line) : Int :=
+  (ls.map fun l => if l.acct = k then signed l.side l.cents else 0).sum
+
+theorem netLines_append (k : Acct) (a b : List Line) :
+    netLines k (a ++ b) = netLines k a + netLines k b := by simp [netLines]
+
+theorem netLines_netLine (k acct : Acct) (net : Int) :
+    netLines k (netLine acct net) = if acct = k then net else 0 := by
+  unfold netLine
+  split_ifs <;> simp_all [netLines, signed] <;> omega
+
+theorem debits_sub_credits (ls : List Line) :
+    ((totalDebits () (ls.map Line.toEntry) : ℕ) : Int) - ((totalCredits () (ls.map Line.toEntry) : ℕ) : Int)
+      = netLines .retainedEarnings ls + netLines .paidInCapital ls + netLines .ownersDraw ls := by
+  induction ls with
+  | nil => simp [netLines, totalDebits, totalCredits]
+  | cons l ls ih =>
+    obtain ⟨acct, side, cents⟩ := l
+    cases acct <;> cases side <;>
+      simp_all [netLines, totalDebits, totalCredits, totalBy, Line.toEntry, signed] <;> omega
+
+/-- What the close to Paid-In Capital gives each account, debits less credits. -/
+theorem netLines_toCapital (loss : ℕ) (d : Int) :
+    netLines .retainedEarnings (lines (.toCapital loss d)) = -loss ∧
+    netLines .paidInCapital (lines (.toCapital loss d)) = loss - d ∧
+    netLines .ownersDraw (lines (.toCapital loss d)) = d := by
+  simp [lines, netLines_append, netLines_netLine]
+
 /-- L4: whatever the outcome, its lines are the entries of a Pacioli `Transaction`, so
 they balance. -/
 theorem lines_form_transaction (o : Outcome) :
@@ -333,6 +377,13 @@ theorem lines_form_transaction (o : Outcome) :
   | nothing | insufficient =>
     exact ⟨⟨[], by intro c; simp [totalDebits, totalCredits]⟩, by simp [lines]⟩
   | reclassify a => exact ⟨reclassTxn a, (lines_reclassify a).symm⟩
+  | toCapital loss d =>
+    refine ⟨⟨(lines (.toCapital loss d)).map Line.toEntry, ?_⟩, rfl⟩
+    intro c; cases c
+    have key := debits_sub_credits (lines (.toCapital loss d))
+    obtain ⟨h1, h2, h3⟩ := netLines_toCapital loss d
+    rw [h1, h2, h3] at key
+    exact Int.ofNat.inj (Int.eq_of_sub_eq_zero (key.trans (by omega)))
   | post a b =>
     by_cases hb : b = 0
     · subst hb
@@ -422,18 +473,60 @@ theorem allocate_within (n t before : Int) (ss : List Int) (h0 : 0 ≤ n) (hn : 
       have := cap (before + s) before (by omega)
       constructor <;> omega
 
-/-- Debits count up and credits count down. -/
-def signed : Side → Nat → Int
-  | .debit, c => c
-  | .credit, c => -c
-
-/-- Debits less credits that an entry's lines give the selection `k`. -/
-def netLines (k : Acct) (ls : List Line) : Int :=
-  (ls.map fun l => if l.acct = k then signed l.side l.cents else 0).sum
-
 /-- The same for the split lines. -/
 def netSplit (k : Acct) (ls : List AccountLine) : Int :=
   (ls.map fun l => if l.acct = k then signed l.side l.cents else 0).sum
+
+/-- R16: unless the close stops with the error, Owner's Draw ends at zero, whatever the
+balances. The balance afterwards is the balance before less the entry's net debit. -/
+theorem close_zeroes_draw (re draw cap : Int) (h : plan re draw cap ≠ .insufficient) :
+    draw - netLines .ownersDraw (lines (plan re draw cap)) = 0 := by
+  have spec := plan_meets_spec re draw cap
+  cases ho : plan re draw cap with
+  | insufficient => exact absurd ho h
+  | nothing => rw [ho] at spec; simp [Spec] at spec; simp [lines, netLines, spec.2]
+  | reclassify a => rw [ho] at spec; simp only [Spec] at spec; simp [lines, netLines, signed]; omega
+  | toCapital loss d =>
+    rw [ho] at spec; simp only [Spec] at spec
+    rw [(netLines_toCapital loss d).2.2]; omega
+  | post a b =>
+    have := draw_zeroed ho
+    by_cases hb : b = 0 <;> simp [lines, netLines, signed, hb] at * <;> omega
+
+/-- R17: unless the close stops with the error, Retained Earnings does not end below zero. -/
+theorem close_keeps_retained (re draw cap : Int) (h : plan re draw cap ≠ .insufficient) :
+    0 ≤ re - netLines .retainedEarnings (lines (plan re draw cap)) := by
+  have spec := plan_meets_spec re draw cap
+  cases ho : plan re draw cap with
+  | insufficient => exact absurd ho h
+  | nothing => rw [ho] at spec; simp [Spec] at spec; simp [lines, netLines]; omega
+  | reclassify a => rw [ho] at spec; simp only [Spec] at spec; simp [lines, netLines]; omega
+  | toCapital loss d =>
+    rw [ho] at spec; simp only [Spec] at spec
+    rw [(netLines_toCapital loss d).1]; omega
+  | post a b =>
+    have := re_stays_nonneg ho
+    by_cases hb : b = 0 <;> simp [lines, netLines, signed, hb] at * <;> omega
+
+/-- R18: a close to Paid-In Capital happens exactly when there is a loss, or a draw with no
+retained earnings, that Paid-In Capital can absorb. Depends on the judgments
+`closesToCapital` and `capitalNotDebit`. -/
+theorem toCapital_iff (re draw cap : Int) (loss : ℕ) (d : Int) :
+    plan re draw cap = .toCapital loss d ↔
+      (closesToCapital re draw ∧ (loss : Int) = -re ∧ d = draw ∧
+        (re + draw < 0 → capitalNotDebit (cap + re + draw))) :=
+  (eq_comm.trans (spec_iff_plan re draw cap (.toCapital loss d)).symm)
+
+/-- R18, amounts: it leaves Retained Earnings and Owner's Draw at zero, and Paid-In Capital
+at the sum of all three balances. -/
+theorem toCapital_balances {re draw cap : Int} {loss : ℕ} {d : Int}
+    (h : plan re draw cap = .toCapital loss d) :
+    re - netLines .retainedEarnings (lines (.toCapital loss d)) = 0 ∧
+    draw - netLines .ownersDraw (lines (.toCapital loss d)) = 0 ∧
+    cap - netLines .paidInCapital (lines (.toCapital loss d)) = cap + re + draw := by
+  obtain ⟨_, hl, hd, _⟩ := (toCapital_iff re draw cap loss d).1 h
+  obtain ⟨h1, h2, h3⟩ := netLines_toCapital loss d
+  rw [h1, h2, h3]; omega
 
 /-- R15: if Paid-In Capital has no debit balance before the close, it has none after it,
 whatever the outcome. Debits lower the balance, so the balance afterwards is `cap` less the
@@ -443,6 +536,11 @@ theorem close_keeps_capital (re draw cap : Int) (h : capitalNotDebit cap) :
   cases ho : plan re draw cap with
   | nothing | insufficient => simpa [lines, netLines] using h
   | reclassify a => simp [lines, netLines, signed, capitalNotDebit] at *; omega
+  | toCapital loss d =>
+    have spec := plan_meets_spec re draw cap
+    rw [ho] at spec
+    simp only [Spec, closesToCapital, capitalNotDebit] at *
+    rw [(netLines_toCapital loss d).2.1]; omega
   | post a b =>
     have := capital_stays_nonneg ho
     by_cases hb : b = 0
@@ -536,6 +634,9 @@ theorem split_forms_transaction (sel : Acct → List Share) (o : Outcome)
     cases o with
     | nothing | insufficient => simp [lines, netLines]
     | reclassify a => simp [lines, netLines, signed]
+    | toCapital loss d =>
+      obtain ⟨h1, h2, h3⟩ := netLines_toCapital loss d
+      omega
     | post a b =>
       by_cases hb : b = 0
       · simp [lines, netLines, signed, hb]

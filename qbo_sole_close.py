@@ -1,4 +1,4 @@
-"""Year-end Owner's Draw close for a sole proprietor in QuickBooks Online.
+"""Year-end close of Owner's Draw and any loss for a sole proprietor in QuickBooks Online.
 
   python3 qbo_sole_close.py setup        open the setup page: connect, choose the two accounts, preview
                                          (connect and accounts open the same page)
@@ -10,14 +10,16 @@
 Rule (balances from the Balance Sheet on the last day of the fiscal year,
 net income included in Retained Earnings; Owner's Draw is negative when the
 owner withdrew cash):
-  * Owner's Draw positive (a credit balance) -> Dr Owner's Draw / Cr
-    Paid-In Capital for that balance, whatever retained earnings is.
-  * Otherwise, retained earnings <= 0 or no draws -> post nothing.
+  * Retained Earnings negative (a loss), or zero with draws -> Retained Earnings and
+    Owner's Draw both go to zero; Paid-In Capital takes the net.
+  * Otherwise, Owner's Draw positive (a credit balance) -> Dr Owner's Draw / Cr
+    Paid-In Capital for that balance.
+  * No draws and no loss -> post nothing.
   * Draw <= retained earnings -> Dr Retained Earnings / Cr Owner's Draw for the
     draw amount; the rest of Retained Earnings stays.
   * Draw > retained earnings  -> Dr Retained Earnings (all of it), Dr Paid-In
     Capital (the rest) / Cr Owner's Draw.
-  * The rest exceeds Paid-In Capital -> error, nothing posted.
+  * Any of these would take Paid-In Capital below zero -> error, nothing posted.
 
 Amounts are whole cents (int) from the moment they are read. A Balance Sheet amount
 is accepted only as plain text like -12, -12.3 or -12.34 (blank is zero); anything
@@ -251,10 +253,14 @@ def closing_lines(plan):
     if plan["outcome"] == "nothing":
         return None
     if plan["outcome"] == "insufficient":
+        draw, retained, cap = plan["draw"]["text"], plan["retained"]["text"], plan["cap"]["text"]
         raise InsufficientCapitalError(
-            f"The Owner's Draw account ({plan['drawn']['text']}) exceeds available capital "
-            f"(retained earnings {plan['retained']['text']} + paid-in capital {plan['cap']['text']}). "
-            "Please check account settings and previous year-end closings.")
+            (f"The Owner's Draw account ({plan['drawn']['text']}) exceeds available capital "
+             f"(retained earnings {retained} + paid-in capital {cap}). " if plan["has_draws"] else
+             f"The loss in retained earnings ({retained}) exceeds available capital "
+             f"(owner's draw {draw} + paid-in capital {cap}). ") +
+            "Please check account settings and previous year-end closings. "
+            "If the balances are right, the business potentially has working capital deficiencies, which a closing entry can't fix.")
     return [EntryLine(l["account"], l["side"], l["cents"], l["text"]) for l in plan["lines"]]
 
 
@@ -1121,7 +1127,7 @@ def summary_text(s):
     out = [f"Company: {s.company}  |  closing fiscal year ending {s.fy_end}"]
     out += [f"  {label}: {text}" for label, text in s.balances]
     if s.status == "nothing":
-        out.append("Nothing to close (retained earnings is zero or negative, or there are no owner's draws).")
+        out.append("Nothing to close (there are no owner's draws, and retained earnings is not negative).")
     if s.lines:
         out.append(f"Planned journal entry {s.doc_number} dated {s.entry_date}:")
         out += [f"  {posting:6}  {name:<35} {text:>14}" for posting, name, text, _ in s.lines]
@@ -1158,11 +1164,11 @@ def post_entry(qbo, s):
     return qbo.request("POST", "journalentry", body={
         "TxnDate": s.entry_date.isoformat(),
         "DocNumber": s.doc_number,
-        "PrivateNote": f"Automated Owner's Draw close for fiscal year ending {s.fy_end}.",
+        "PrivateNote": f"Automated year-end equity close for fiscal year ending {s.fy_end}.",
         "Line": [{
             "Amount": float(text),
             "DetailType": "JournalEntryLineDetail",
-            "Description": f"Close Owner's Draw for fiscal year ending {s.fy_end}",
+            "Description": f"Year-end equity close for fiscal year ending {s.fy_end}",
             "JournalEntryLineDetail": {"PostingType": posting,
                                        "AccountRef": {"value": acct_id}},
         } for posting, _, text, acct_id in s.lines],

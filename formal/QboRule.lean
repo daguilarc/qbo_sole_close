@@ -1,5 +1,5 @@
 /-
-The runnable part of the sole-proprietor Owner's Draw close: the closing rule, the
+The runnable part of the sole-proprietor year-end close: the closing rule, the
 journal lines, the setup page's account rule and the amount-text parser. Lean core
 only (no Mathlib, no Pacioli), so the compiled program stays small. The proofs about
 these definitions, and the link from the journal lines to Pacioli's `Transaction`,
@@ -19,18 +19,32 @@ inductive Acct where
 closed to Paid-In Capital. Ruled by the owner of this repo, 2026-11-15. -/
 abbrev positiveDrawIsContribution (draw : Int) : Prop := draw > 0
 
+/-- Judgment: Paid-In Capital cannot have a debit balance (below zero here, where credit
+balances are positive). Every other equity account closes to it, so below zero would mean
+the business potentially has working capital deficiencies, which a closing entry cannot fix. An axiom of this tool's accounting, not
+something proved. Ruled by
+the owner of this repo, 2026-12-15. The rule does not check the balance it is given:
+`close_keeps_capital` proves that the close never breaks this. -/
+abbrev capitalNotDebit (cap : Int) : Prop := 0 ≤ cap
+
+/-- Judgment: a loss (negative Retained Earnings), or a draw when Retained Earnings is
+zero, closes to Paid-In Capital. Ruled by the owner of this repo, 2026-12-15. -/
+abbrev closesToCapital (re draw : Int) : Prop := re < 0 ∨ (re = 0 ∧ draw < 0)
+
 inductive Outcome where
   | nothing                     -- post no entry
-  | insufficient                -- error: draw exceeds available capital
+  | insufficient                -- error: Paid-In Capital would go below zero
   | post (fromRE fromCap : Nat)   -- post the closing entry
   | reclassify (amt : Nat)        -- post the reclassification entry
+  | toCapital (loss : Nat) (draw : Int)   -- close the loss and the draw balance to Paid-In Capital
   deriving Repr
 
 /-- The closing rule. -/
 def plan (re draw cap : Int) : Outcome :=
-  if positiveDrawIsContribution draw then .reclassify draw.toNat
-  else if re ≤ 0 ∨ draw = 0 then .nothing
-  else if -draw > re ∧ -draw - re > cap then .insufficient
+  if re + draw < 0 ∧ ¬ capitalNotDebit (cap + re + draw) then .insufficient
+  else if closesToCapital re draw then .toCapital (-re).toNat draw
+  else if positiveDrawIsContribution draw then .reclassify draw.toNat
+  else if draw = 0 then .nothing
   else .post (min re (-draw)).toNat (-draw - min re (-draw)).toNat
 
 /-- Debit or credit (Pacioli's `EntryType`, which this file cannot import). -/
@@ -44,6 +58,10 @@ structure Line where
   side : Side
   cents : Nat
 
+/-- The line for a net amount: a debit when positive, a credit when negative, none for zero. -/
+def netLine (acct : Acct) (net : Int) : List Line :=
+  if net = 0 then [] else [⟨acct, if 0 < net then .debit else .credit, net.natAbs⟩]
+
 /-- The journal lines of an outcome. Same as `closingEntries` and `reclassEntries`
 (defined in `QboSoleClose.lean`, from Pacioli's entries), except that a zero Paid-In Capital line is left out of the closing
 entry (`qbo_sole_close.py` always did). -/
@@ -54,6 +72,9 @@ def lines : Outcome → List Line
     if b = 0 then [⟨.retainedEarnings, .debit, a⟩, ⟨.ownersDraw, .credit, a + b⟩]
     else [⟨.retainedEarnings, .debit, a⟩, ⟨.paidInCapital, .debit, b⟩,
           ⟨.ownersDraw, .credit, a + b⟩]
+  | .toCapital loss draw =>
+    netLine .paidInCapital (loss - draw) ++ netLine .retainedEarnings (-loss) ++
+      netLine .ownersDraw draw
 
 /-! ## Splitting a line across an account and its sub-accounts -/
 
@@ -97,12 +118,6 @@ def partLines (acct : Acct) (side : Side) : List Nat → List Int → List Accou
 
 /-- The total of a selection. -/
 def total (shares : List Share) : Int := (shares.map Share.cents).sum
-
-/-- Judgment: Paid-In Capital cannot have a debit balance (below zero here, where credit
-balances are positive). An axiom of this tool's accounting, not something proved. Ruled by
-the owner of this repo, 2026-12-15. The rule does not check the balance it is given:
-`close_keeps_capital` proves that the close never breaks this. -/
-abbrev capitalNotDebit (cap : Int) : Prop := 0 ≤ cap
 
 /-- A line split across its selection. Judgment: when there is no proportion to follow (no
 sub-accounts, or a Paid-In Capital total that is zero or negative), the picked account,

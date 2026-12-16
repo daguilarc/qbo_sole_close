@@ -305,6 +305,55 @@ def split_books(re_, *accounts):
     return books
 
 
+class LossTests(unittest.TestCase):
+    """The scenarios of openspec/changes/close-losses-to-capital."""
+    def plan(self, *texts):
+        lines = plan_closing_entry(*texts)
+        return lines and [(l.role, l.posting, l.amount) for l in lines]
+
+    def test_loss_and_draws_close_to_capital(self):
+        self.assertEqual(self.plan("-1000.00", "-4000.00", "10000.00"),
+                         [("paid_in_capital", "Debit", 500000), ("retained_earnings", "Credit", 100000),
+                          ("owners_draw", "Credit", 400000)])
+
+    def test_capital_may_reach_zero_but_not_go_below(self):
+        self.assertEqual(self.plan("-1000.00", "-4000.00", "5000.00")[0], ("paid_in_capital", "Debit", 500000))
+        for texts in (("-1000.00", "-4000.00", "4999.99"), ("0", "-4000.00", "3999.99"),
+                      ("-1000.00", "0", "999.99"), ("-1000.00", "700.00", "299.99")):
+            with self.subTest(texts=texts), self.assertRaises(InsufficientCapitalError):
+                self.plan(*texts)
+
+    def test_error_blames_the_loss_when_there_are_no_draws(self):
+        for draw, shown in (("0", "0.00"), ("300.00", "300.00")):
+            with self.subTest(draw=draw), self.assertRaises(InsufficientCapitalError) as ctx:
+                self.plan("-1000.00", draw, "500.00")
+            self.assertTrue(str(ctx.exception).startswith(
+                f"The loss in retained earnings (-1000.00) exceeds available capital (owner's draw {shown} "
+                "+ paid-in capital 500.00). Please check"), str(ctx.exception))
+
+    def test_draws_without_retained_earnings_close_to_capital(self):
+        self.assertEqual(self.plan("0", "-4000.00", "10000.00"),
+                         [("paid_in_capital", "Debit", 400000), ("owners_draw", "Credit", 400000)])
+
+    def test_loss_without_draws_closes_to_capital(self):
+        self.assertEqual(self.plan("-1000.00", "0", "10000.00"),
+                         [("paid_in_capital", "Debit", 100000), ("retained_earnings", "Credit", 100000)])
+
+    def test_loss_and_draw_credit_net_in_capital(self):
+        self.assertEqual(self.plan("-1000.00", "700.00", "10000.00"),
+                         [("paid_in_capital", "Debit", 30000), ("retained_earnings", "Credit", 100000),
+                          ("owners_draw", "Debit", 70000)])
+        self.assertEqual(self.plan("-700.00", "700.00", "0"),
+                         [("retained_earnings", "Credit", 70000), ("owners_draw", "Debit", 70000)])
+
+    def test_loss_splits_across_sub_accounts(self):
+        draw = section("2", "Owner's Draw", "-3000.00", "-4000.00", leaf("9", "Health", "-1000.00"))
+        capital = section("3", "Paid-In Capital", "7500.00", "10000.00", leaf("4", "A", "2500.00"))
+        self.assertEqual(SubAccountTests.posted(self, split_books("-1000.00", draw, capital)),
+                         [("Debit", "3", 3750.0), ("Debit", "4", 1250.0), ("Credit", "1", 1000.0),
+                          ("Credit", "2", 3000.0), ("Credit", "9", 1000.0)])
+
+
 class SubAccountTests(unittest.TestCase):
     """The scenarios of openspec/changes/allocate-sub-accounts, through run_close."""
     DRAW = section("2", "Owner's Draw", "-7000.00", "-10000.00", leaf("9", "Health", "-3000.00"))
@@ -378,15 +427,16 @@ class RunCloseOutputTests(unittest.TestCase):
         return out.getvalue(), code, qbo.calls
 
     def test_nothing(self):
-        self.assertEqual(self.run_close(fake_books("0", "-30000", "50000")), (
-            HEAD.format("0.00", "-30000.00", "50000.00") + "Nothing to close (retained earnings is zero or "
-            "negative, or there are no owner's draws).\n", None, []))
+        self.assertEqual(self.run_close(fake_books("500", "0", "50000")), (
+            HEAD.format("500.00", "0.00", "50000.00") + "Nothing to close (there are no owner's draws, and "
+            "retained earnings is not negative).\n", None, []))
 
     def test_insufficient(self):
         self.assertEqual(self.run_close(fake_books("20000", "-30000", "5000")), (
             HEAD.format("20000.00", "-30000.00", "5000.00"),
             "ERROR: The Owner's Draw account (30000.00) exceeds available capital (retained earnings "
-            "20000.00 + paid-in capital 5000.00). Please check account settings and previous year-end closings.", []))
+            "20000.00 + paid-in capital 5000.00). Please check account settings and previous year-end closings. "
+            "If the balances are right, the business potentially has working capital deficiencies, which a closing entry can't fix.", []))
 
     def test_already_posted(self):
         self.assertEqual(self.run_close(fake_books("5000", "-7000", "10000"), [{"Id": "42"}]), (
@@ -398,7 +448,7 @@ class RunCloseOutputTests(unittest.TestCase):
         from qbo_sole_close import run_close
         qbo = FakeQBO()
         with contextlib.redirect_stdout(io.StringIO()):
-            run_close(qbo, fake_books("-500", "700", "0"), post=True)
+            run_close(qbo, fake_books("500", "700", "0"), post=True)
         self.assertEqual(qbo.calls, [("POST", "journalentry")])
         self.assertEqual([(l["JournalEntryLineDetail"]["PostingType"],
                            l["JournalEntryLineDetail"]["AccountRef"]["value"], l["Amount"])

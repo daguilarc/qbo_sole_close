@@ -21,8 +21,9 @@ By running qbo_sole_close ("the software") you agree to these terms.
    tick the box confirming you checked the entry. You are responsible for
    checking that entry and for the accounting decisions behind it, including
    the account choices and these judgments: a credit balance in Owner's Draw is
-   treated as owner contributions, and Paid-In Capital covers draws only after
-   retained earnings is used up. The software is not tax, legal or accounting
+   treated as owner contributions; Paid-In Capital covers draws only after
+   retained earnings is used up; and a loss in retained earnings is closed to
+   Paid-In Capital. The software is not tax, legal or accounting
    advice. To reverse a posted entry, delete it in QuickBooks.
 4. **No warranty.** The software is provided "as is", without warranty of any
    kind, express or implied, including fitness for a particular purpose. The
