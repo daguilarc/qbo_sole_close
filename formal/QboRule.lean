@@ -55,6 +55,67 @@ def lines : Outcome → List Line
     else [⟨.retainedEarnings, .debit, a⟩, ⟨.paidInCapital, .debit, b⟩,
           ⟨.ownersDraw, .credit, a + b⟩]
 
+/-! ## Splitting a line across an account and its sub-accounts -/
+
+/-- One account of a selection: its QuickBooks Id and its own balance in cents, not
+counting its sub-accounts. A selection lists the picked account first. -/
+structure Share where
+  id : Nat
+  cents : Int
+
+/-- Judgment: an amount is split across the picked account and its sub-accounts in
+proportion to their balances. Ruled by the owner of this repo, 2026-12-15. This is a
+default, not an accounting standard: to split another way, change this function.
+
+Splits `n` over the balances, whose total is `t`, given that those before them add up to
+`before`. Each part is the difference of two rounded running totals, so the parts add up
+to exactly `n`. -/
+def allocate (n t before : Int) : List Int → List Int
+  | [] => []
+  | s :: rest => (n * (before + s) / t - n * before / t) :: allocate n t (before + s) rest
+
+/-- A journal line for one QuickBooks account. -/
+structure AccountLine where
+  acct : Acct
+  id : Nat
+  side : Side
+  cents : Nat
+
+def Side.other : Side → Side
+  | .debit => .credit
+  | .credit => .debit
+
+/-- The line for one part: none for zero, and on the other side when negative. -/
+def partLine (acct : Acct) (side : Side) (id : Nat) (part : Int) : List AccountLine :=
+  if part = 0 then []
+  else if 0 < part then [⟨acct, id, side, part.natAbs⟩]
+  else [⟨acct, id, side.other, part.natAbs⟩]
+
+def partLines (acct : Acct) (side : Side) : List Nat → List Int → List AccountLine
+  | id :: ids, p :: ps => partLine acct side id p ++ partLines acct side ids ps
+  | _, _ => []
+
+/-- The total of a selection. -/
+def total (shares : List Share) : Int := (shares.map Share.cents).sum
+
+/-- A line split across its selection; `none` when there is no proportion to follow. An
+account without sub-accounts takes the whole line. -/
+def splitLine (l : Line) : List Share → Option (List AccountLine)
+  | [] => none
+  | [one] => some [⟨l.acct, one.id, l.side, l.cents⟩]
+  | shares =>
+    if total shares = 0 ∨ (l.acct = .paidInCapital ∧ total shares < 0) then none
+    else some (partLines l.acct l.side (shares.map Share.id)
+      (allocate l.cents (total shares) 0 (shares.map Share.cents)))
+
+/-- Every line of an entry split across the selections `sel`. -/
+def splitLines (sel : Acct → List Share) : List Line → Option (List AccountLine)
+  | [] => some []
+  | l :: ls =>
+    match splitLine l (sel l.acct), splitLines sel ls with
+    | some a, some b => some (a ++ b)
+    | _, _ => none
+
 /-! ## Setup page: which accounts may be saved -/
 
 /-- Judgment: an Owner's Draw account with a positive (credit) balance must be

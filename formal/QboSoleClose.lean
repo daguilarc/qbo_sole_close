@@ -31,13 +31,14 @@ every value reaching this model is an exact number of cents. Outputs are Pacioli
 magnitudes (`ℕ` cents).
 
 The program `qbo_rule` runs the definitions in `QboRule.lean` (`plan`, `lines`,
-`accept`, `parseAmount`, `showCents`); this file imports that file and proves facts
+`splitLines`, `accept`, `parseAmount`, `showCents`); this file imports that file and proves facts
 about those same definitions, so no second copy exists. `Spec` (below) states what
 R3–R6, R7′, R8 and R9 say about one outcome; R13 and R14 prove an outcome meets
 `Spec` exactly when it is `plan`'s, and R3–R9 are derived from that. The setup page's
 account rule works the same way: `AcceptSpec` describes each verdict, and S2 and S3
 prove a verdict meets it exactly when it is `accept`'s. L1–L5 prove the journal
-lines are Pacioli's entries; A0a–A4 prove the amount parser and the amount text.
+lines are Pacioli's entries; AL1–AL6 prove that splitting them across sub-accounts
+keeps every total and still balances; A0a–A4 prove the amount parser and the amount text.
 -/
 import Pacioli
 import QboRule
@@ -346,6 +347,194 @@ theorem lines_equity_unchanged (o : Outcome) :
     claimIncrease classify () ((lines o).map Line.toEntry)
       = claimDecrease classify () ((lines o).map Line.toEntry) := by
   obtain ⟨t, ht⟩ := lines_form_transaction o
+  rw [← ht]
+  exact transaction_equity_unchanged t
+
+/-! ## Splitting across sub-accounts (AL1-AL6) -/
+
+theorem allocate_sum_from (n t before : Int) (ss : List Int) :
+    (allocate n t before ss).sum = n * (before + ss.sum) / t - n * before / t := by
+  induction ss generalizing before with
+  | nil => simp [allocate]
+  | cons s rest ih =>
+    simp only [allocate, List.sum_cons, ih, ← Int.add_assoc]
+    grind
+
+/-- AL1: the parts add up to exactly the amount split. -/
+theorem allocate_sum (n : Int) (ss : List Int) (h : ss.sum ≠ 0) :
+    (allocate n ss.sum 0 ss).sum = n := by
+  rw [allocate_sum_from, Int.zero_add, Int.mul_ediv_cancel _ h]
+  simp
+
+/-- AL2: each part `p` is less than a cent from its exact share `n * s / t` (both sides
+are multiplied by `t`, so nothing is rounded in the statement). -/
+theorem allocate_near (n t before : Int) (ss : List Int) (h : t ≠ 0) :
+    List.Forall₂ (fun s p => (p * t - n * s).natAbs < t.natAbs) ss (allocate n t before ss) := by
+  induction ss generalizing before with
+  | nil => exact .nil
+  | cons s rest ih =>
+    refine .cons ?_ (ih (before + s))
+    have e1 := Int.mul_ediv_add_emod (n * (before + s)) t
+    have e2 := Int.mul_ediv_add_emod (n * before) t
+    have a1 := Int.emod_nonneg (n * (before + s)) h
+    have a2 := Int.emod_nonneg (n * before) h
+    have b1 := Int.emod_lt (n * (before + s)) h
+    have b2 := Int.emod_lt (n * before) h
+    have key : (n * (before + s) / t - n * before / t) * t - n * s
+        = n * before % t - n * (before + s) % t := by grind
+    rw [key]; omega
+
+/-- AL3: closing a whole total gives each account exactly its own balance, so each ends
+at zero. Owner's Draw with a debit balance is the case `n = -t`: the parts are the
+negated balances. -/
+theorem allocate_whole (t before : Int) (ss : List Int) (h : t ≠ 0) :
+    allocate t t before ss = ss ∧ allocate (-t) t before ss = ss.map (fun s => -s) := by
+  induction ss generalizing before with
+  | nil => simp [allocate]
+  | cons s rest ih =>
+    have neg : ∀ x : Int, -t * x / t = -x := fun x => by
+      rw [show -t * x = t * -x by grind, Int.mul_ediv_cancel_left _ h]
+    simp only [allocate, (ih (before + s)).1, (ih (before + s)).2, List.map_cons,
+      Int.mul_ediv_cancel_left _ h, neg]
+    constructor <;> congr 1 <;> omega
+
+/-- AL4: taking no more than the total leaves each account between zero and where it was:
+a positive balance is not taken below zero, and a negative one moves toward zero. -/
+theorem allocate_within (n t before : Int) (ss : List Int) (h0 : 0 ≤ n) (hn : n ≤ t)
+    (ht : 0 < t) :
+    List.Forall₂ (fun s p => (0 ≤ s → 0 ≤ p ∧ p ≤ s) ∧ (s ≤ 0 → s ≤ p ∧ p ≤ 0)) ss
+      (allocate n t before ss) := by
+  induction ss generalizing before with
+  | nil => exact .nil
+  | cons s rest ih =>
+    refine .cons ?_ (ih (before + s))
+    have up : ∀ a b : Int, a ≤ b → n * a / t ≤ n * b / t := fun a b hab =>
+      Int.ediv_le_ediv ht (Int.mul_le_mul_of_nonneg_left hab h0)
+    have cap : ∀ a b : Int, a ≤ b → n * b / t ≤ n * a / t + (b - a) := fun a b hab => by
+      rw [← Int.add_mul_ediv_right _ _ (by omega : t ≠ 0)]
+      have := Int.mul_le_mul_of_nonneg_right hn (by omega : 0 ≤ b - a)
+      exact Int.ediv_le_ediv ht (by grind)
+    constructor <;> intro hs
+    · have := up before (before + s) (by omega)
+      have := cap before (before + s) (by omega)
+      constructor <;> omega
+    · have := up (before + s) before (by omega)
+      have := cap (before + s) before (by omega)
+      constructor <;> omega
+
+/-- Debits count up and credits count down. -/
+def signed : Side → Nat → Int
+  | .debit, c => c
+  | .credit, c => -c
+
+/-- Debits less credits that an entry's lines give the selection `k`. -/
+def netLines (k : Acct) (ls : List Line) : Int :=
+  (ls.map fun l => if l.acct = k then signed l.side l.cents else 0).sum
+
+/-- The same for the split lines. -/
+def netSplit (k : Acct) (ls : List AccountLine) : Int :=
+  (ls.map fun l => if l.acct = k then signed l.side l.cents else 0).sum
+
+theorem netSplit_append (k : Acct) (a b : List AccountLine) :
+    netSplit k (a ++ b) = netSplit k a + netSplit k b := by simp [netSplit]
+
+theorem netSplit_partLine (k acct : Acct) (side : Side) (id : Nat) (p : Int) :
+    netSplit k (partLine acct side id p) = if acct = k then signed side 1 * p else 0 := by
+  unfold partLine
+  split_ifs with h1 h2 h3 h4 <;> cases side <;>
+    simp_all [netSplit, signed, Side.other] <;> omega
+
+theorem netSplit_partLines (k acct : Acct) (side : Side) (ids : List Nat) (ps : List Int)
+    (h : ids.length = ps.length) :
+    netSplit k (partLines acct side ids ps) = if acct = k then signed side 1 * ps.sum else 0 := by
+  induction ids generalizing ps with
+  | nil => cases ps <;> simp_all [partLines, netSplit]
+  | cons id ids ih =>
+    cases ps with
+    | nil => simp at h
+    | cons p ps =>
+      simp only [partLines, netSplit_append, netSplit_partLine, ih ps (by simpa using h),
+        List.sum_cons]
+      split_ifs <;> grind
+
+theorem allocate_length (n t before : Int) (ss : List Int) :
+    (allocate n t before ss).length = ss.length := by
+  induction ss generalizing before with
+  | nil => rfl
+  | cons s rest ih => simp [allocate, ih]
+
+theorem splitLine_net (k : Acct) (l : Line) (shares : List Share) (out : List AccountLine)
+    (h : splitLine l shares = some out) : netSplit k out = netLines k [l] := by
+  match shares, h with
+  | [one], h => simp only [splitLine, Option.some.injEq] at h; subst h; simp [netSplit, netLines]
+  | a :: b :: rest, h =>
+    simp only [splitLine] at h
+    split_ifs at h with hz
+    simp only [Option.some.injEq] at h
+    subst h
+    have ht : ((a :: b :: rest).map Share.cents).sum ≠ 0 := fun h0 => hz (Or.inl h0)
+    rw [netSplit_partLines _ _ _ _ _ (by simp [allocate_length])]
+    unfold total
+    rw [allocate_sum (l.cents : Int) _ ht]
+    cases hside : l.side <;> simp [netLines, signed, hside]
+
+/-- AL6: the split changes no total. For each selection, debits less credits of the split
+lines equal those of the rule's own lines, so what R3-R6 and R10 say about the entry holds
+for the totals of the selected accounts. -/
+theorem splitLines_net (sel : Acct → List Share) (k : Acct) (ls : List Line)
+    (out : List AccountLine) (h : splitLines sel ls = some out) :
+    netSplit k out = netLines k ls := by
+  induction ls generalizing out with
+  | nil => simp only [splitLines, Option.some.injEq] at h; subst h; simp [netSplit, netLines]
+  | cons l ls ih =>
+    simp only [splitLines] at h
+    split at h
+    · rename_i a b ha hb
+      simp only [Option.some.injEq] at h; subst h
+      rw [netSplit_append, splitLine_net k l _ a ha, ih b hb]; simp [netLines]
+    · simp at h
+
+/-- A split line as a Pacioli entry. A sub-account is classified as its picked account. -/
+def AccountLine.toEntry (l : AccountLine) : E := Line.toEntry ⟨l.acct, l.side, l.cents⟩
+
+theorem split_debits_sub_credits (ls : List AccountLine) :
+    ((totalDebits () (ls.map AccountLine.toEntry) : ℕ) : Int)
+        - ((totalCredits () (ls.map AccountLine.toEntry) : ℕ) : Int)
+      = netSplit .retainedEarnings ls + netSplit .paidInCapital ls + netSplit .ownersDraw ls := by
+  induction ls with
+  | nil => simp [netSplit, totalDebits, totalCredits]
+  | cons l ls ih =>
+    obtain ⟨acct, id, side, cents⟩ := l
+    cases acct <;> cases side <;>
+      simp_all [netSplit, totalDebits, totalCredits, totalBy, AccountLine.toEntry, Line.toEntry,
+        signed] <;> omega
+
+/-- AL5: the split entry is still a Pacioli `Transaction`, so it balances. -/
+theorem split_forms_transaction (sel : Acct → List Share) (o : Outcome)
+    (out : List AccountLine) (h : splitLines sel (lines o) = some out) :
+    ∃ t : Transaction Acct Unit ℕ Unit, t.entries = out.map AccountLine.toEntry := by
+  refine ⟨⟨out.map AccountLine.toEntry, ?_⟩, rfl⟩
+  intro c; cases c
+  have key := split_debits_sub_credits out
+  rw [splitLines_net sel _ _ _ h, splitLines_net sel _ _ _ h, splitLines_net sel _ _ _ h] at key
+  have zero : netLines .retainedEarnings (lines o) + netLines .paidInCapital (lines o)
+      + netLines .ownersDraw (lines o) = 0 := by
+    cases o with
+    | nothing | insufficient => simp [lines, netLines]
+    | reclassify a => simp [lines, netLines, signed]
+    | post a b =>
+      by_cases hb : b = 0
+      · simp [lines, netLines, signed, hb]
+      · simp [lines, netLines, signed, hb]
+  exact Int.ofNat.inj (Int.eq_of_sub_eq_zero (key.trans zero))
+
+/-- AL5, equity: posting the split entry leaves total equity unchanged. Depends on the
+judgment `classify`. -/
+theorem split_equity_unchanged (sel : Acct → List Share) (o : Outcome)
+    (out : List AccountLine) (h : splitLines sel (lines o) = some out) :
+    claimIncrease classify () (out.map AccountLine.toEntry)
+      = claimDecrease classify () (out.map AccountLine.toEntry) := by
+  obtain ⟨t, ht⟩ := split_forms_transaction sel o out h
   rw [← ht]
   exact transaction_equity_unchanged t
 

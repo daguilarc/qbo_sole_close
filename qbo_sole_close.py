@@ -55,7 +55,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
@@ -128,6 +128,19 @@ class SubCentAmountError(BadAmountError):
 
 class AmountFormatError(BadAmountError):
     pass
+
+
+class SplitError(BadAmountError):
+    """The entry can't be split across the chosen accounts and their sub-accounts; nothing is posted."""
+
+
+SPLIT_PROBLEMS = {
+    "shares_total": "The {label} account and its sub-accounts don't add up to QuickBooks' total of {text}.",
+    "shared_account": "QuickBooks account Id {text} is part of more than one of your chosen accounts, so it "
+                      "would be counted twice. Choose accounts that don't contain each other.",
+    "no_proportion": "The Paid-In Capital accounts total {text}, so there is no share of it to split the "
+                     "entry by. Choose a Paid-In Capital account without sub-accounts.",
+}
 
 
 RULE_MISSING = ("The rule program qbo_rule was not found{where}. Build it with:\n"
@@ -210,6 +223,9 @@ def run_rule(*args):
     if "error" in out:
         if out["error"] == "bad_id":
             raise ValueError(f"{out['field']}: {out['text']!r} is not a QuickBooks account Id.")
+        if out["error"] in SPLIT_PROBLEMS:
+            label = "Owner's Draw" if out["field"] == "draw" else "Paid-In Capital"
+            raise SplitError(SPLIT_PROBLEMS[out["error"]].format(label=label, text=out["text"]))
         raise _refused_amount(out["text"], out["error"])
     return out
 
@@ -225,10 +241,11 @@ def amount(text):
     return amount_of(run_rule("amount", text))
 
 
-def rule_plan(retained_earnings, owners_draw, paid_in_capital, net_income_rows=()):
+def rule_plan(retained_earnings, owners_draw, paid_in_capital, net_income_rows=(), split=()):
     """The program's answer for the raw amount texts of the three accounts and every Net
-    Income row (it adds the Net Income rows to retained earnings)."""
-    return run_rule("plan", retained_earnings, owners_draw, paid_in_capital, *net_income_rows)
+    Income row (it adds the Net Income rows to retained earnings). With `split`, the answer
+    also has the lines to post, split across each account and its sub-accounts."""
+    return run_rule("plan", retained_earnings, owners_draw, paid_in_capital, *net_income_rows, *split)
 
 
 def closing_lines(plan):
@@ -582,17 +599,46 @@ def last_closed_fiscal_year(fy_start_month, today):
 
 def report_rows(rows):
     """Yield (name, account id or None, amount) for every account and data row, at any nesting
-    depth. An account with sub-accounts is a section whose header holds the account's own
-    balance; a header with no id ("Equity") is only a heading."""
+    depth. An account with sub-accounts is a section; its amount is the section's summary,
+    QuickBooks' own total of the account and its sub-accounts. A section whose header has no
+    id ("Equity") is only a heading."""
     for row in rows.get("Row", []):
         header = row.get("Header", {}).get("ColData", [])
-        cols = row.get("ColData") or (header if header and header[0].get("id") else None)
-        if cols:
+        if "ColData" in row:
+            cols = row["ColData"]
             # A row with no amount column (e.g. Net Income in a year with no activity) is zero.
             amount = cols[-1].get("value", "") if len(cols) > 1 else ""
             yield cols[0].get("value", ""), cols[0].get("id"), amount
+        elif header and header[0].get("id"):
+            total = row.get("Summary", {}).get("ColData", [])
+            # A blank would be read as zero, so a missing total becomes text the program refuses.
+            amount = (total[-1].get("value") if len(total) > 1 else None) or "(no total in the report)"
+            yield header[0].get("value", ""), header[0]["id"], amount
         if "Rows" in row:
             yield from report_rows(row["Rows"])
+
+
+def account_shares(rows, account_id):
+    """[(id, name, own balance text)] for an account with sub-accounts and everything under it,
+    the account first, or [] when the report has no such section. The account's own balance is
+    in the section's header; the program checks that the shares add up to QuickBooks' total."""
+    for row in rows.get("Row", []):
+        header = row.get("Header", {}).get("ColData", [])
+        if header and header[0].get("id") == account_id:
+            return list(own_balances(row))
+        found = account_shares(row.get("Rows", {}), account_id)
+        if found:
+            return found
+    return []
+
+
+def own_balances(row):
+    """Yield (id, name, own balance text) for a report row and every account under it."""
+    cols = row.get("ColData") or row.get("Header", {}).get("ColData", [])
+    if cols:
+        yield cols[0].get("id"), cols[0].get("value", ""), cols[-1].get("value", "") if len(cols) > 1 else ""
+    for child in row.get("Rows", {}).get("Row", []):
+        yield from own_balances(child)
 
 
 def balance_text(rows, account):
@@ -616,6 +662,7 @@ class Books:
     rows: list
     equity: list     # active equity accounts
     re_acct: dict
+    report: dict = field(default_factory=dict)   # the Balance Sheet's rows as QuickBooks sent them
 
 
 def read_books(qbo):
@@ -629,7 +676,8 @@ def read_books(qbo):
     re_accts = [a for a in equity if a.get("AccountSubType") == "RetainedEarnings"]
     if len(re_accts) != 1:
         sys.exit(f"Expected one Retained Earnings account, found {len(re_accts)}.")
-    return Books(company, fy_end, entry_date, list(report_rows(report.get("Rows", {}))), equity, re_accts[0])
+    tree = report.get("Rows", {})
+    return Books(company, fy_end, entry_date, list(report_rows(tree)), equity, re_accts[0], tree)
 
 
 def chosen_account(books, cfg, role, label):
@@ -878,7 +926,11 @@ class SetupHandler(BaseHTTPRequestHandler):
                          balance_text(books.rows, draw), True)
         if verdict != "ok":
             return head + f"<p class=err>{esc(PROBLEM_MESSAGES[verdict])}</p>"
-        s = close_summary(qbo, books, draw, capital)
+        try:
+            s = close_summary(qbo, books, draw, capital)
+        except SplitError as e:   # keep the menus above, so other accounts can be chosen
+            log_error(str(e))
+            return head + f"<p class=err>{esc(e)} Nothing was posted.</p>"
         text = summary_text(s) + ([f"ERROR: {s.message}"] if s.status == "insufficient" else [])
         page = head + "<pre>" + esc("\n".join(text)) + "</pre>"
         if s.status != "planned":
@@ -949,11 +1001,17 @@ class SetupHandler(BaseHTTPRequestHandler):
             verdict = accept(current["owners_draw"] or None, current["paid_in_capital"] or None,
                              [a["Id"] for a in books.equity], books.re_acct["Id"],
                              balance_text(books.rows, draw) if draw else "", confirmed)
-            if verdict != "ok":
-                msg = f"<p class=err>{esc(PROBLEM_MESSAGES[verdict])}</p>"
-            else:
+            problem = PROBLEM_MESSAGES.get(verdict, "")
+            if verdict == "ok":
                 capital = by_id[current["paid_in_capital"]]
-                s = close_summary(qbo, books, draw, capital)
+                try:
+                    s = close_summary(qbo, books, draw, capital)
+                except SplitError as e:
+                    log_error(str(e))
+                    problem = f"{e} Nothing was saved or posted."
+            if problem:
+                msg = f"<p class=err>{esc(problem)}</p>"
+            else:
                 text = summary_text(s) + ([f"ERROR: {s.message}"] if s.status == "insufficient" else [])
                 msg = "<pre>" + esc("\n".join(text)) + "</pre>"
                 if save:
@@ -1016,8 +1074,7 @@ class CloseSummary:
     status: str             # "nothing", "insufficient", "already_posted" or "planned"
     message: str = ""       # error text when insufficient
     existing_id: str = ""   # Id of the CLOSE-<year> entry when already posted
-    lines: list = None      # [(posting, account name, amount text, role)] when planned or already posted
-    accounts: dict = None   # role -> account, for posting
+    lines: list = None      # [(posting, account name, amount text, account Id)] when planned or already posted
 
 
 def close_summary(qbo, books, draw_acct, capital_acct):
@@ -1027,8 +1084,19 @@ def close_summary(qbo, books, draw_acct, capital_acct):
     # On the fiscal-year-end Balance Sheet the year's profit is still on its own
     # "Net Income" line; QuickBooks adds it to Retained Earnings the next day.
     net_income_rows = [a for n, i, a in books.rows if i is None and n == "Net Income"]
+    names, split = {re_acct["Id"]: re_acct["Name"]}, ["re", re_acct["Id"]]
+    for word, acct in (("draw", draw_acct), ("cap", capital_acct)):
+        shares = (account_shares(books.report, acct["Id"])
+                  or [(acct["Id"], acct["Name"], balance_text(books.rows, acct))])
+        split.append(word)
+        for acct_id, name, text in shares:
+            if not acct_id:
+                raise SplitError(f"QuickBooks' report has a line under {acct['Name']} ({name or 'unnamed'}) "
+                                 "with no account Id, so its share can't be posted.")
+            names[acct_id] = acct["Name"] if acct_id == acct["Id"] else f"{acct['Name']}: {name}"
+            split += [acct_id, text]
     plan = rule_plan(balance_text(books.rows, re_acct), balance_text(books.rows, draw_acct),
-                     balance_text(books.rows, capital_acct), net_income_rows)
+                     balance_text(books.rows, capital_acct), net_income_rows, split)
     s = CloseSummary(books.company.get("CompanyName"), books.fy_end, books.entry_date, doc_number,
                      plan["net_income"]["text"],
                      [(f"Retained Earnings (incl. {plan['net_income']['text']} net income)", plan["retained"]["text"]),
@@ -1041,8 +1109,7 @@ def close_summary(qbo, books, draw_acct, capital_acct):
         return s
     if lines is None:
         return s
-    s.accounts = {"retained_earnings": re_acct, "paid_in_capital": capital_acct, "owners_draw": draw_acct}
-    s.lines = [(l.posting, s.accounts[l.role]["Name"], l.text, l.role) for l in lines]
+    s.lines = [(l["side"], names[l["id"]], l["text"], l["id"]) for l in plan["allocated"]]
     existing = qbo.query(f"select * from JournalEntry where DocNumber = '{doc_number}'").get("JournalEntry", [])
     if existing:
         s.status, s.existing_id = "already_posted", existing[0]["Id"]
@@ -1099,15 +1166,15 @@ def post_entry(qbo, s):
             "DetailType": "JournalEntryLineDetail",
             "Description": f"Close Owner's Draw for fiscal year ending {s.fy_end}",
             "JournalEntryLineDetail": {"PostingType": posting,
-                                       "AccountRef": {"value": s.accounts[role]["Id"]}},
-        } for posting, _, text, role in s.lines],
+                                       "AccountRef": {"value": acct_id}},
+        } for posting, _, text, acct_id in s.lines],
     })["JournalEntry"]
 
 
 def entry_digest(s):
     """A short fingerprint of exactly what a summary would post, so a confirmation
     tick only counts for the entry the user saw."""
-    seen = [s.doc_number, str(s.entry_date), [(p, n, t, r) for p, n, t, r in s.lines], list(s.balances)]
+    seen = [s.doc_number, str(s.entry_date), [list(line) for line in s.lines], list(s.balances)]
     return hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:16]
 
 

@@ -1,41 +1,53 @@
 # Design
 
+## Owner's rulings (2026-12-15)
+- AS-1: use the total of the picked account and its sub-accounts.
+- AS-2: split each amount in proportion to each account's share of that total.
+- AS-3: the overall rules do not change and must hold for the totals.
+- AS-4: anyone who wants another split can change the open-source code.
+- AS-5: Paid-In Capital can't be a sub-account of Owner's Draw.
+- OPEN: where a credit balance in Owner's Draw goes when Paid-In Capital has
+  sub-accounts and its total is zero or negative. Until ruled, refuse, post nothing.
+
 ## Shares
-For a picked account: its own balance first, then each sub-account at any depth,
-in report order, as signed cents `s_1 ... s_k`. Their sum must equal QuickBooks'
-total for the account. If it does not, refuse and post nothing: this catches a
-report laid out differently from what the reader expects.
+`account_shares` walks the report. A section with an id is an account with
+sub-accounts: its own balance is the amount in its header (blank is zero), then its
+children follow, recursively. A data row is an account with none. The program refuses
+unless the shares add up to QuickBooks' total (the section's summary).
 
-## Allocation (Lean, judgment `proportionalShares`, ruled 2026-12-15)
-To split `n` cents over shares with total `T ≠ 0`, use running sums
-`C_i = s_1 + ... + s_i`, `C_0 = 0`:
+## Allocation
+To split `n` cents over shares with total `T`, with running sums `C_i`:
+`part_i = n * C_i / T - n * C_(i-1) / T` (Lean `Int` division). A negative part goes on
+the opposite side; a zero part has no line. An account without sub-accounts takes the
+whole amount, whatever its balance, as before.
 
-    part_i = (n * C_i) / T - (n * C_(i-1)) / T      (integer division)
+`AccountLine` is a new type beside `Line`: the `Acct`, the account Id, side and cents.
+`Acct`, `Line`, `lines`, `plan`, `Spec` and every existing theorem statement stay. A
+sub-account is classified as its picked account is.
 
-Rounding the running sums, not each part, means the parts always add up to `n`.
-A negative part goes on the opposite side of the entry; a zero part has no line.
+Lines follow the order of `lines`, then report order within each account.
 
-Theorems (AL = allocation):
-- AL1: the parts sum to `n`.
-- AL2: each part is less than one cent from its exact share:
-  `|part_i * T - n * s_i| < |T|`.
-- AL3: closing the whole total (`n = |T|`) gives each account exactly its own
-  balance, so every account ends at zero.
-- AL4: if no share is negative, `T > 0` and `n ≤ T`, then `0 ≤ part_i ≤ s_i`: no
-  Paid-In Capital account is taken below zero.
-- AL5: the allocated lines still form a Pacioli `Transaction` (debits equal
-  credits) and leave total equity unchanged.
-- AL6: the rules hold for the totals. For any balances, adding up the allocated
-  lines of each picked account gives exactly the amount `plan` chose for its total,
-  so R3-R6 (draw total ends at zero, Retained Earnings and the Paid-In Capital total
-  not taken below zero, Paid-In Capital used last) and R10 are true of the totals
-  after posting. Follows from AL1 and the existing theorems, whose statements stay.
+Theorems:
+- AL1: the parts add up to `n` (`T ≠ 0`).
+- AL2: each part is less than a cent from its exact share.
+- AL3: closing the whole total gives each account its own balance, so it ends at zero.
+- AL4: taking `n ≤ T` from Paid-In Capital leaves every account between zero and where
+  it was. No account with a positive balance is taken below zero, and one already below
+  zero moves toward zero.
+- AL5: the allocated lines form a Pacioli `Transaction`, so they balance, and leave
+  total equity unchanged.
+- AL6: per picked account, debits less credits of the allocated lines equal those of
+  `lines`, so R3-R6 and R10 hold for the totals (AS-3).
 
-## When there is no proportion
-A credit balance in Owner's Draw moves to Paid-In Capital. If the Paid-In Capital
-total is zero or negative there is no meaningful share, so the whole amount goes to
-the picked Paid-In Capital account (judgment, needs the owner's confirmation).
+## Refusals, all before anything is posted
+- shares that do not add up to the total;
+- an account in both selections (it would be counted twice);
+- the OPEN case above.
 
-## Entry confirmation
-`entry_digest` covers every line's account Id, so a tick never confirms an
-allocation the owner did not see.
+A draw total of zero posts nothing even if sub-accounts offset each other (AS-3).
+
+## Interface
+`plan RE DRAW CAP [NET_INCOME ...] [draw ID AMOUNT ... cap ID AMOUNT ...]`. With shares,
+the answer gains `"allocated"`: objects with `account`, `id`, `side`, `cents`, `text`.
+New errors: `shares_total`, `shared_account`, `no_proportion`. Python posts `allocated`.
+`entry_digest` covers every line's account Id.

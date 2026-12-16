@@ -6,8 +6,16 @@ to retained earnings, checks account ids, picks the names of lines and fields, a
 the JSON.
 
   qbo_rule amount TEXT
-  qbo_rule plan RE DRAW CAP [NET_INCOME ...]
+  qbo_rule plan RE DRAW CAP [NET_INCOME ...] [re ID draw ID AMOUNT ... cap ID AMOUNT ...]
   qbo_rule accept DRAW CAP RE_ID DRAW_BALANCE CONFIRMED [EQUITY_ID ...]
+
+With the last part, `plan` also splits each line across the picked account and its
+sub-accounts (`splitLines`) and answers `"allocated"`: the lines to post, each with its
+account `"id"`. DRAW and CAP are then totals, and each ID AMOUNT pair is one account's own
+balance, the picked account first. It refuses, with `"error"`, in this order:
+`shares_total` (a selection's balances do not add up to its total; field `draw` or `cap`),
+`shared_account` (an account is in two selections; text is its id) and `no_proportion`
+(Paid-In Capital has sub-accounts but no positive total to split by).
 
 Amounts are the raw Balance Sheet text (blank is zero). `plan` adds the Net Income
 texts to RE before applying the rule. Account ids are plain
@@ -114,18 +122,55 @@ def choiceNat (base : Nat) (draw text : String) : Option Nat :=
   else if isId text then some (digitsVal text.toList)
   else some (if text = draw then base else base + 1)
 
+def splitLineJson (l : AccountLine) : String :=
+  "{\"account\":\"" ++ acctName l.acct ++ "\",\"id\":\"" ++ toString l.id ++ "\",\"side\":\"" ++
+    sideName l.side ++ "\",\"cents\":" ++ toString l.cents ++ ",\"text\":" ++
+    jsonStr (showAmount l.cents) ++ "}"
+
+/-- The ID AMOUNT pairs of one selection. -/
+def shareList (field : String) : List String → Except String (List Share)
+  | [] => .ok []
+  | id :: text :: rest => do
+    return ⟨← accountId field id, ← amount field text⟩ :: (← shareList field rest)
+  | _ => .error "usage"
+
+/-- The `allocated` field for the part of the command line after the Net Income rows, or
+nothing when that part is absent. -/
+def allocatedField (o : Outcome) (d c : Int) : List String → Except String String
+  | [] => .ok ""
+  | "re" :: reId :: "draw" :: groups => do
+    let r ← accountId "re" reId
+    let ds ← shareList "draw" (groups.takeWhile (· != "cap"))
+    let cs ← shareList "cap" ((groups.dropWhile (· != "cap")).drop 1)
+    if total ds ≠ d then throw (errJson "shares_total" "draw" (showAmount d))
+    if total cs ≠ c then throw (errJson "shares_total" "cap" (showAmount c))
+    let ids := r :: (ds ++ cs).map Share.id
+    match ids.find? (fun i => ids.count i > 1) with
+    | some i => throw (errJson "shared_account" "cap" (toString i))
+    | none => pure ()
+    let sel : Acct → List Share
+      | .retainedEarnings => [⟨r, 0⟩]   -- one account: it takes its whole line
+      | .ownersDraw => ds
+      | .paidInCapital => cs
+    match splitLines sel (lines o) with
+    | some out => return ",\"allocated\":[" ++ ",".intercalate (out.map splitLineJson) ++ "]"
+    | none => throw (errJson "no_proportion" "cap" (showAmount c))
+  | _ => .error "usage"
+
 def run : List String → Except String String
   | ["amount", t] => do
     let v ← amount "amount" t
     return "{" ++ amountFields v ++
       ",\"draw_needs_confirmation\":" ++ toString (decide (drawNeedsConfirmation v)) ++ "}"
-  | "plan" :: re :: draw :: cap :: netIncome => do
+  | "plan" :: re :: draw :: cap :: rest => do
+    let netIncome := rest.takeWhile (· != "re")
     let ni ← netIncome.mapM (amount "net_income")
     let r ← amount "re" re
     let d ← amount "draw" draw
     let c ← amount "cap" cap
     let n := ni.foldl (· + ·) 0
-    return "{" ++ outcomeFields (plan (r + n) d c) ++ ",\"net_income\":" ++ amountJson n ++
+    let split ← allocatedField (plan (r + n) d c) d c (rest.dropWhile (· != "re"))
+    return "{" ++ outcomeFields (plan (r + n) d c) ++ split ++ ",\"net_income\":" ++ amountJson n ++
       ",\"retained\":" ++ amountJson (r + n) ++ ",\"draw\":" ++ amountJson d ++
       ",\"cap\":" ++ amountJson c ++ ",\"drawn\":" ++ amountJson (-d) ++
       ",\"draw_needs_confirmation\":" ++ toString (decide (drawNeedsConfirmation d)) ++ "}"
@@ -147,6 +192,6 @@ def main (args : List String) : IO UInt32 := do
   match run args with
   | .ok out => IO.println out; return 0
   | .error "usage" =>
-    IO.eprintln "usage: qbo_rule amount TEXT | plan RE DRAW CAP [NI ...] | accept DRAW CAP RE BAL CONFIRMED [EQUITY ...]"
+    IO.eprintln "usage: qbo_rule amount TEXT | plan RE DRAW CAP [NI ...] [re ID draw ID AMT ... cap ID AMT ...] | accept DRAW CAP RE BAL CONFIRMED [EQUITY ...]"
     return 2
   | .error json => IO.println json; return 0

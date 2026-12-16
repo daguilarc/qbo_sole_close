@@ -12,8 +12,8 @@ the entry posts.
 - **THEN** the entry is Dr Retained Earnings 5000.00, Dr Paid-In Capital 5000.00, Cr Owner's Draw 7000.00, Cr Health 3000.00
 
 #### Scenario: Paid-In Capital split that does not divide evenly
-- **WHEN** 100.00 is taken from three Paid-In Capital accounts holding 100.00 each
-- **THEN** their debits are 33.33, 33.33 and 33.34
+- **WHEN** Retained Earnings is 50.00, Owner's Draw is -150.00, and three Paid-In Capital accounts hold 100.00 each
+- **THEN** Retained Earnings is debited 50.00 and the three accounts 33.33, 33.33 and 33.34
 
 #### Scenario: No sub-accounts
 - **WHEN** neither picked account has sub-accounts
@@ -21,4 +21,8 @@ the entry posts.
 
 #### Scenario: Balances that do not add up
 - **WHEN** the accounts' own balances do not sum to QuickBooks' total
+- **THEN** the close stops with an error and posts nothing
+
+#### Scenario: An account in both selections
+- **WHEN** the Owner's Draw account is a sub-account of the picked Paid-In Capital account
 - **THEN** the close stops with an error and posts nothing

@@ -34,6 +34,25 @@ In this section, **draw** means the amount the owner withdrew. The QuickBooks Ba
 shows that amount as a negative Owner's Draw balance; a positive Owner's Draw balance is a
 credit balance.
 
+**Sub-accounts.** If an account you choose has sub-accounts, the table below uses
+QuickBooks' total of that account and all its sub-accounts. Each amount is then split across
+those accounts in proportion to each one's share of the total:
+
+- **Owner's Draw:** each account's share is its own balance, so every one of them ends at
+  zero. With 7,000 of draws in Owner's Draw itself and 3,000 in a sub-account, the close
+  credits them 7,000 and 3,000.
+- **Paid-In Capital:** taking 100.00 from three accounts that hold the same amount debits
+  33.33, 33.33 and 33.34. The parts always add up to the whole, and each is within a cent of
+  its exact share. A sub-account whose balance has the opposite sign gets its part on the
+  opposite side of the entry.
+
+Splitting in proportion is this tool's default, not an accounting standard. The code is open
+source: if you prefer another split, change `allocate` in `formal/QboRule.lean` and rebuild.
+
+The close stops and posts nothing if the separate balances don't add up to QuickBooks' total,
+if one of your two accounts contains the other, or if a credit balance in Owner's Draw would
+move to a Paid-In Capital account that has sub-accounts but no positive total to split by.
+
 Read the table from top to bottom. The first row that matches decides the entry.
 
 | Situation | Journal entry |
@@ -161,7 +180,7 @@ picks; Lean proves them by arithmetic on the three year-end balances. In order:
 - **R3.** The close credits Owner's Draw with the full draw, so Owner's Draw ends at zero.
 - **R4.** The close takes a positive amount from Retained Earnings and never takes it
   below zero.
-- **R5.** When the close takes from Paid-In Capital, it never takes it below zero.
+- **R5.** When the close takes from Paid-In Capital, it never takes the total below zero.
 - **R6.** The close takes from Paid-In Capital only after it has used all of Retained
   Earnings. If any Retained Earnings is left over, Paid-In Capital is untouched.
 - **R7′.** The close posts nothing exactly when Owner's Draw has no credit balance and
@@ -181,6 +200,16 @@ picks; Lean proves them by arithmetic on the three year-end balances. In order:
   entry.
 - **R14.** No other answer meets that specification. With R13, the specification and the
   rule agree on every possible set of balances.
+- **AL1.** When an amount is split across an account and its sub-accounts, the parts add up
+  to exactly that amount.
+- **AL2.** Each part is less than a cent from its exact proportional share.
+- **AL3.** Closing a whole total gives each account exactly its own balance, so each one ends
+  at zero.
+- **AL4.** Taking no more than the Paid-In Capital total leaves each account between zero and
+  where it was. No positive balance is taken below zero, and a negative one moves toward zero.
+- **AL5.** The split entry still balances and leaves total equity unchanged.
+- **AL6.** The split changes no total, so what R3 to R6 and R10 say holds for the totals of
+  the accounts you chose.
 - **S1.** The setup page saves your two accounts exactly when they are different equity
   accounts, neither is Retained Earnings, and any credit balance in Owner's Draw has been
   confirmed with the tick box.
@@ -192,6 +221,8 @@ picks; Lean proves them by arithmetic on the three year-end balances. In order:
 
 Human judgment is required for several definitions in the Lean file:
 
+- `allocate` splits an amount across sub-accounts in proportion to their balances (ruled
+  2026-12-15).
 - `classify` treats all three accounts as equity, with Owner's Draw as contra-equity
   (ruled 2026-11-11). R2 and R11 use it.
 - `positiveDrawIsContribution` treats a credit balance in Owner's Draw as owner
@@ -205,8 +236,9 @@ Human judgment is required for several definitions in the Lean file:
 **What is not proved.**
 
 - **The QuickBooks side.** Python code signs in to Intuit, reads the Balance Sheet, finds
-  the Retained Earnings, Owner's Draw, Paid-In Capital and Net Income rows, matches each
-  journal line's account to the QuickBooks account you chose, and posts the entry. No proof covers that code; unit tests do. Python does no
+  the Retained Earnings, Owner's Draw, Paid-In Capital and Net Income rows and
+  each sub-account's own balance, hands them to the program with their QuickBooks account Ids,
+  and posts the lines it returns. No proof covers that code; unit tests do. Python does no
   arithmetic on amounts and compares none: it passes the amount text to the program and
   uses the program's answers as they come. The one conversion is in `post_entry`, which turns
   the program's amount text (such as `7000.00`) into a number, because QuickBooks' API takes
@@ -214,7 +246,8 @@ Human judgment is required for several definitions in the Lean file:
 - **The program's wrapper.** `Main.lean`, the part of `qbo_rule` around the proved code, is
   ordinary Lean code with no proof. Besides reading the command line and printing the answer
   as one line of JSON text, it adds the Net Income rows to retained earnings, checks that
-  account Ids are plain numbers, and names the journal lines and JSON fields. The unit tests
+  account Ids are plain numbers, checks that sub-account balances add up to QuickBooks' total
+  and that no account is counted twice, and names the journal lines and JSON fields. The unit tests
   run the real program through it. The Lean compiler, which turns the proved code into the
   program, is trusted.
 - **That the rule is the right accounting.** The proofs take the judgments listed above as
@@ -375,7 +408,8 @@ Terminal prints the setup page's address, and the page opens in your browser.
    **Connect**. You come back to the setup page.
 2. Choose your **Owner's Draw** account and your **Paid-In Capital** account from the two
    menus. Each one lists the company's equity accounts with their balances at last fiscal
-   year end.
+   year end. If your draws are split into sub-accounts, choose the account above them: its
+   balance includes theirs, and the close covers them all.
    - Retained Earnings isn't in the menus, because the script finds it automatically.
    - The two accounts must be different.
    - If the Owner's Draw account has a positive (credit) balance, the close will
@@ -634,8 +668,8 @@ Three Lean files in `formal/` hold the rule:
   `Transaction`, which can't be constructed unless debits equal credits.
 
 The program and the proofs import the same `QboRule.lean`, so there is no second copy of the
-rule to drift apart. The theorems, R1 to R14 for the closing rule and S1 to S3 for the setup
-page, are listed in order in plain English under
+rule to drift apart. The theorems, R1 to R14 for the closing rule, AL1 to AL6 for the split across
+sub-accounts and S1 to S3 for the setup page, are listed in order in plain English under
 [Why bother with proofs?](#why-bother-with-proofs). In the file, R13 (`plan_meets_spec`)
 and R14 (`spec_unique`) are proved first, and R3 to R9 are derived from them; S1
 (`accept_ok_iff`) is the last clause of `AcceptSpec`, the specification that S2

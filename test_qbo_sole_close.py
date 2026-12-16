@@ -227,19 +227,28 @@ class ReportRowsTests(unittest.TestCase):
         rows = {"Row": [{"ColData": [{"value": "Net Income"}], "type": "Data"}]}
         self.assertEqual(list(report_rows(rows)), [("Net Income", None, "")])
 
-    def test_parent_account_own_balance_is_read_from_its_section_header(self):
-        # An account with sub-accounts is a section: its own balance is in the header, and the
-        # summary is the total with its sub-accounts. "Equity" is a heading, not an account.
-        rows = {"Row": [{"type": "Section", "Header": {"ColData": [{"value": "Equity"}, {"value": ""}]},
+    # An account with sub-accounts is a section: its own balance is in the header, and the
+    # summary is QuickBooks' total with its sub-accounts. "Equity" is a heading, not an account.
+    def parent_report(self, summary):
+        return {"Row": [{"type": "Section", "Header": {"ColData": [{"value": "Equity"}, {"value": ""}]},
                          "Rows": {"Row": [
                              {"type": "Section",
                               "Header": {"ColData": [{"value": "Owner's Draw", "id": "2"}, {"value": "-7000.00"}]},
                               "Rows": {"Row": [{"type": "Data", "ColData": [{"value": "Health", "id": "9"},
-                                                                            {"value": "-100.00"}]}]},
-                              "Summary": {"ColData": [{"value": "Total Owner's Draw"}, {"value": "-7100.00"}]}}]}}]}
-        read = list(report_rows(rows))
-        self.assertEqual(read, [("Owner's Draw", "2", "-7000.00"), ("Health", "9", "-100.00")])
-        self.assertEqual(balance(read, {"Id": "2", "Name": "Owner's Draw"}).cents, -700000)
+                                                                            {"value": "-3000.00"}]}]},
+                              **summary}]},
+                         "Summary": {"ColData": [{"value": "Total Equity"}, {"value": "20000.00"}]}}]}
+
+    def test_account_with_sub_accounts_reads_as_its_total(self):
+        read = list(report_rows(self.parent_report(
+            {"Summary": {"ColData": [{"value": "Total Owner's Draw"}, {"value": "-10000.00"}]}})))
+        self.assertEqual(read, [("Owner's Draw", "2", "-10000.00"), ("Health", "9", "-3000.00")])
+
+    def test_missing_total_is_refused_not_read_as_zero(self):
+        for summary in ({}, {"Summary": {"ColData": [{"value": "Total Owner's Draw"}, {"value": ""}]}},
+                        {"Summary": {"ColData": [{"value": "Total Owner's Draw"}]}}):
+            with self.subTest(summary=summary), self.assertRaises(AmountFormatError):
+                balance(list(report_rows(self.parent_report(summary))), {"Id": "2", "Name": "Owner's Draw"})
 
 
 class FakeQBO:
@@ -275,6 +284,81 @@ PLAN = ("Planned journal entry CLOSE-2025 dated 2026-01-01:\n"
         "  Debit   Retained Earnings                          5000.00\n"
         "  Debit   Paid-In Capital                            2000.00\n"
         "  Credit  Owner's Draw                               7000.00\n")
+
+
+def section(id_, name, own, total, *children):
+    """A report section: an account with sub-accounts, as QuickBooks nests it."""
+    return {"type": "Section", "Header": {"ColData": [{"value": name, "id": id_}, {"value": own}]},
+            "Rows": {"Row": list(children)},
+            "Summary": {"ColData": [{"value": f"Total {name}"}, {"value": total}]}}
+
+
+def leaf(id_, name, own):
+    return {"type": "Data", "ColData": [{"value": name, "id": id_}, {"value": own}]}
+
+
+def split_books(re_, *accounts):
+    """fake_books whose Balance Sheet is `accounts` (leaf and section rows)."""
+    books = fake_books(re_, "0", "0")
+    books.report = {"Row": [leaf("1", "Retained Earnings", re_), *accounts]}
+    books.rows = list(report_rows(books.report))
+    return books
+
+
+class SubAccountTests(unittest.TestCase):
+    """The scenarios of openspec/changes/allocate-sub-accounts, through run_close."""
+    DRAW = section("2", "Owner's Draw", "-7000.00", "-10000.00", leaf("9", "Health", "-3000.00"))
+
+    def posted(self, books):
+        import contextlib, io
+        from qbo_sole_close import run_close
+        self.qbo, self.out = FakeQBO(), io.StringIO()
+        with contextlib.redirect_stdout(self.out):
+            run_close(self.qbo, books, post=True)
+        return [(l["JournalEntryLineDetail"]["PostingType"],
+                 l["JournalEntryLineDetail"]["AccountRef"]["value"], l["Amount"]) for l in self.qbo.body["Line"]]
+
+    def refused(self, books, message):
+        from qbo_sole_close import SplitError
+        with self.assertRaises(SplitError) as ctx:
+            self.posted(books)
+        self.assertIn(message, str(ctx.exception))
+        self.assertEqual(self.qbo.calls, [])
+
+    def test_each_draw_account_is_credited_its_own_balance(self):
+        self.assertEqual(self.posted(split_books("5000.00", self.DRAW, leaf("3", "Paid-In Capital", "10000.00"))),
+                         [("Debit", "1", 5000.0), ("Debit", "3", 5000.0), ("Credit", "2", 7000.0), ("Credit", "9", 3000.0)])
+        self.assertIn("  Credit  " + "Owner's Draw: Health".ljust(35) + "3000.00".rjust(15), self.out.getvalue())
+
+    def test_deeper_sub_accounts_are_included_once(self):
+        draw = section("2", "Owner's Draw", "", "-10000.00",
+                       section("9", "Personal", "-1000.00", "-4000.00", leaf("10", "Health", "-3000.00")),
+                       leaf("11", "Taxes", "-6000.00"))
+        self.assertEqual(self.posted(split_books("20000.00", draw, leaf("3", "Paid-In Capital", "1.00"))),
+                         [("Debit", "1", 10000.0), ("Credit", "9", 1000.0), ("Credit", "10", 3000.0), ("Credit", "11", 6000.0)])
+
+    def test_uneven_capital_split_adds_up_exactly(self):
+        capital = section("3", "Paid-In Capital", "100.00", "300.00", leaf("4", "A", "100.00"), leaf("5", "B", "100.00"))
+        self.assertEqual(self.posted(split_books("50.00", leaf("2", "Owner's Draw", "-150.00"), capital)),
+                         [("Debit", "1", 50.0), ("Debit", "3", 33.33), ("Debit", "4", 33.33), ("Debit", "5", 33.34),
+                          ("Credit", "2", 150.0)])
+
+    def test_balances_that_do_not_add_up_are_refused(self):
+        draw = section("2", "Owner's Draw", "-7000.00", "-9999.99", leaf("9", "Health", "-3000.00"))
+        self.refused(split_books("5000.00", draw, leaf("3", "Paid-In Capital", "10000.00")), "don't add up")
+
+    def test_sub_account_row_without_an_id_is_refused(self):
+        draw = section("2", "Owner's Draw", "-7000.00", "-10000.00",
+                       {"type": "Data", "ColData": [{"value": "Other"}, {"value": "-3000.00"}]})
+        self.refused(split_books("5000.00", draw, leaf("3", "Paid-In Capital", "10000.00")), "no account Id")
+
+    def test_account_in_both_selections_is_refused(self):
+        capital = section("3", "Paid-In Capital", "10000.00", "3000.00", leaf("2", "Owner's Draw", "-7000.00"))
+        self.refused(split_books("5000.00", capital), "counted twice")
+
+    def test_no_positive_capital_total_to_split_by_is_refused(self):
+        capital = section("3", "Paid-In Capital", "5.00", "0.00", leaf("4", "A", "-5.00"))
+        self.refused(split_books("0.00", leaf("2", "Owner's Draw", "700.00"), capital), "no share of it")
 
 
 class RunCloseOutputTests(unittest.TestCase):
@@ -921,10 +1005,7 @@ class SetupPageTests(unittest.TestCase):
         cfg = json.loads(self.config.read_text())
         cfg["paid_in_capital_account_id"] = "1"   # Retained Earnings as the capital account
         self.config.write_text(json.dumps(cfg))
-        draw, retained = self.books.equity[1], self.books.equity[0]
-        # A tick valid for exactly this entry, so only the account checks can stop the post.
-        digest = self.q.entry_digest(self.q.close_summary(FakeQBO(), self.books, draw, retained))
-        _, body = self.http("POST", "/post", {"post_confirm": digest})
+        _, body = self.http("POST", "/post", {"post_confirm": "any"})
         self.assertIn("Retained Earnings can&#x27;t be used for either account.", body)
         self.assertEqual(self.fake.calls, [])
 
@@ -938,6 +1019,19 @@ class SetupPageTests(unittest.TestCase):
         _, body = self.http("POST", "/post", {"post_confirm": digest, "confirm_positive_draw": "2"})
         self.assertIn("Posted journal entry CLOSE-2025 (Id 99).", body)
         self.assertEqual(self.fake.calls, [("POST", "journalentry")])
+
+    def test_split_refusal_keeps_the_menus_so_other_accounts_can_be_chosen(self):
+        self.ready_to_post()
+        self.books = split_books("5000.00", section("3", "Paid-In Capital", "10000.00", "3000.00",
+                                                    leaf("2", "Owner's Draw", "-7000.00")))
+        before = self.config.read_bytes()
+        for body in (self.http("GET", "/")[1],
+                     self.http("POST", "/preview", {"owners_draw": "2", "paid_in_capital": "3"})[1],
+                     self.http("POST", "/save", {"owners_draw": "2", "paid_in_capital": "3"})[1]):
+            self.assertIn("counted twice", body)
+            self.assertEqual(body.count("<select"), 2)
+            self.assertNotIn("Saved.", body)
+        self.assertEqual(self.config.read_bytes(), before)
 
     def test_second_launch_finds_the_running_page_without_quickbooks(self):
         import app
