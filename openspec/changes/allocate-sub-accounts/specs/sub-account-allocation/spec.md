@@ -1,0 +1,24 @@
+## ADDED Requirements
+
+### Requirement: Proportional allocation across sub-accounts
+The close SHALL apply the closing rule to the total of each picked account and its
+sub-accounts, and SHALL split each resulting amount across those accounts in
+proportion to their balances, with the parts summing exactly to the amount. The
+closing rule SHALL be unchanged, and its guarantees SHALL hold for those totals after
+the entry posts.
+
+#### Scenario: Draws in a sub-account
+- **WHEN** Owner's Draw itself is -7000.00, its sub-account Health is -3000.00, Retained Earnings is 5000.00 and Paid-In Capital is 10000.00 with no sub-accounts
+- **THEN** the entry is Dr Retained Earnings 5000.00, Dr Paid-In Capital 5000.00, Cr Owner's Draw 7000.00, Cr Health 3000.00
+
+#### Scenario: Paid-In Capital split that does not divide evenly
+- **WHEN** 100.00 is taken from three Paid-In Capital accounts holding 100.00 each
+- **THEN** their debits are 33.33, 33.33 and 33.34
+
+#### Scenario: No sub-accounts
+- **WHEN** neither picked account has sub-accounts
+- **THEN** the entry is the same as before this change
+
+#### Scenario: Balances that do not add up
+- **WHEN** the accounts' own balances do not sum to QuickBooks' total
+- **THEN** the close stops with an error and posts nothing
